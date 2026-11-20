@@ -1,0 +1,19 @@
+max_vel_x: 0.25
+min_vel_x: -0.05
+max_vel_y: 0.0
+min_vel_y: 0.0
+max_vel_trans: 0.25
+min_vel_trans: 0.05
+max_vel_theta: 0.8
+min_vel_theta: 0.2
+acc_lim_x: 0.5
+acc_lim_theta: 1.5
+# Tight tolerances make DWA dither near the goal. Precision approaches to cubes
+# are done by the arm alignment step, not by the base planner.
+xy_goal_tolerance: 0.12
+yaw_goal_tolerance: 0.30
+latch_xy_goal_tolerance: true
+sim_time: 2.0
+path_distance_bias: 32.0
+goal_distance_bias: 20.0
+occdist_scale: 0.05

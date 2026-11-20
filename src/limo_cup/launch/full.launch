@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- One command: roslaunch limo_cup full.launch -->
+<launch>
+  <include file="$(find limo_cup)/launch/sim.launch"/>
+  <include file="$(find limo_cup)/launch/navigation.launch"/>
+  <include file="$(find limo_cup)/launch/mission.launch"/>
+</launch>

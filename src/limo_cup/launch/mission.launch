@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- Perception + arm + mission logic. Run after sim.launch and navigation.launch,
+     or use full.launch to start everything. -->
+<launch>
+  <node pkg="limo_cup" type="cube_detector.py" name="cube_detector" output="screen"/>
+  <node pkg="limo_cup" type="arm_controller.py" name="arm_controller" output="screen"/>
+  <node pkg="limo_cup" type="mission_fsm.py" name="mission_fsm" output="screen">
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
+</launch>
