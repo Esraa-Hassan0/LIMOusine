@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Cube detector: RGB-D camera -> colored cube positions in the map frame.
+
+Publishes /limo_cup/cubes (std_msgs/String, JSON list of
+{"id", "color", "x", "y"}). Cubes are tracked by nearest-neighbour association
+so IDs stay stable; a cube not seen for `forget_after` s while its location is
+in view is dropped (it was moved or transferred).
+
+TODO: topic names depend on the LIMO sim camera plugin - check with
+`rostopic list` and override via the params below.
+"""
+import json
+import math
+
+import cv2
+import numpy as np
+import rospy
+import tf2_ros
+import tf2_geometry_msgs  # noqa: F401  (registers PoseStamped transforms)
+from cv_bridge import CvBridge
+from geometry_msgs.msg import PoseStamped
+from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
+
+# HSV ranges (OpenCV: H 0-179). Tune against the simulator/real lighting.
+HSV_RANGES = {
+    "red": [((0, 120, 70), (8, 255, 255)), ((172, 120, 70), (179, 255, 255))],
+    "yellow": [((20, 120, 100), (35, 255, 255))],
+    "green": [((40, 80, 50), (80, 255, 255))],
+    "blue": [((100, 120, 50), (130, 255, 255))],
+}
+MIN_AREA = 30  # px
+
+
+class CubeDetector:
+    def __init__(self):
+        self.bridge = CvBridge()
+        self.tf = tf2_ros.Buffer()
+        tf2_ros.TransformListener(self.tf)
+        self.cam = None
+        self.depth = None
+        self.tracks = {}   # id -> dict(color, x, y, last_seen)
+        self.next_id = 0
+        self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
+        self.forget_after = rospy.get_param("~forget_after", 5.0)
+        self.map_frame = rospy.get_param("~map_frame", "map")
+
+        rospy.Subscriber(rospy.get_param("~info_topic", "/camera/color/camera_info"),
+                         CameraInfo, self._info_cb, queue_size=1)
+        rospy.Subscriber(rospy.get_param("~depth_topic", "/camera/depth/image_raw"),
+                         Image, self._depth_cb, queue_size=1)
+        rospy.Subscriber(rospy.get_param("~rgb_topic", "/camera/color/image_raw"),
+                         Image, self._rgb_cb, queue_size=1)
+        self.pub = rospy.Publisher("/limo_cup/cubes", String, queue_size=1, latch=True)
+
+    def _info_cb(self, msg):
+        self.cam = msg
+
+    def _depth_cb(self, msg):
+        self.depth = msg
+
+    def _rgb_cb(self, msg):
+        if self.cam is None or self.depth is None:
+            return
+        bgr = self.bridge.imgmsg_to_cv2(msg, "bgr8")
+        depth = self.bridge.imgmsg_to_cv2(self.depth, "passthrough").astype(np.float32)
+        if self.depth.encoding == "16UC1":
+            depth /= 1000.0
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        fx, fy = self.cam.K[0], self.cam.K[4]
+        cx, cy = self.cam.K[2], self.cam.K[5]
+        now = rospy.Time.now().to_sec()
+
+        for color, ranges in HSV_RANGES.items():
+            mask = np.zeros(hsv.shape[:2], np.uint8)
+            for lo, hi in ranges:
+                mask |= cv2.inRange(hsv, np.array(lo), np.array(hi))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in contours:
+                if cv2.contourArea(c) < MIN_AREA:
+                    continue
+                m = cv2.moments(c)
+                u, v = int(m["m10"] / m["m00"]), int(m["m01"] / m["m00"])
+                z = float(depth[v, u])
+                if not math.isfinite(z) or z <= 0.05:
+                    continue
+                p = PoseStamped()
+                p.header = msg.header
+                p.pose.position.x = (u - cx) * z / fx
+                p.pose.position.y = (v - cy) * z / fy
+                p.pose.position.z = z
+                p.pose.orientation.w = 1.0
+                try:
+                    pm = self.tf.transform(p, self.map_frame, rospy.Duration(0.2))
+                except Exception as e:  # tf not ready yet
+                    rospy.logwarn_throttle(5, "tf failed: %s", e)
+                    continue
+                self._update_track(color, pm.pose.position.x, pm.pose.position.y, now)
+
+        self.tracks = {k: t for k, t in self.tracks.items()
+                       if now - t["last_seen"] < self.forget_after}
+        self.pub.publish(String(json.dumps(
+            [{"id": k, "color": t["color"], "x": t["x"], "y": t["y"]}
+             for k, t in self.tracks.items()])))
+
+    def _update_track(self, color, x, y, now):
+        best, best_d = None, self.assoc_dist
+        for k, t in self.tracks.items():
+            d = math.hypot(t["x"] - x, t["y"] - y)
+            if t["color"] == color and d < best_d:
+                best, best_d = k, d
+        if best is None:
+            best = "cube_%d" % self.next_id
+            self.next_id += 1
+            self.tracks[best] = {"color": color, "x": x, "y": y, "last_seen": now}
+        else:  # low-pass filter the position
+            t = self.tracks[best]
+            t["x"], t["y"], t["last_seen"] = 0.7 * t["x"] + 0.3 * x, 0.7 * t["y"] + 0.3 * y, now
+
+
+if __name__ == "__main__":
+    rospy.init_node("cube_detector")
+    CubeDetector()
+    rospy.spin()

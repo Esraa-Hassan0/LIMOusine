@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!-- Gazebo arena + LIMO robot. Requires AgileX limo_description (ROS1 branch).-->
+<launch>
+  <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
+  <arg name="robot_xacro" default="$(find limo_description)/urdf/limo_four_diff.xacro"/>
+  <arg name="x" default="0.0"/>
+  <arg name="y" default="-0.8"/>
+  <arg name="yaw" default="0.0"/>
+  <arg name="gui" default="true"/>
+
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name" value="$(arg world)"/>
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="paused" value="false"/>
+    <arg name="use_sim_time" value="true"/>
+  </include>
+
+  <!-- limo_four_diff.gazebo needs robot_namespace; "/" = no namespace. -->
+  <param name="robot_description"
+         command="$(find xacro)/xacro $(arg robot_xacro) robot_namespace:=/"/>
+  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model"
+        args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -Y $(arg yaw)"
+        output="screen"/>
+  <!-- Wheel joints have no state source in this sim; publish zeros so TF has
+       wheel frames (cosmetic: fixes RViz RobotModel errors). -->
+  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher"/>
+  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher"/>
+</launch>
