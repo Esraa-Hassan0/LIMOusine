@@ -19,6 +19,9 @@
   <depend>tf2_ros</depend>
   <depend>tf2_geometry_msgs</depend>
   <depend>cv_bridge</depend>
+  <!-- Arm controller dependencies -->
+  <depend>control_msgs</depend>
+  <depend>trajectory_msgs</depend>
 
   <exec_depend>gazebo_ros</exec_depend>
   <exec_depend>gmapping</exec_depend>
@@ -27,4 +30,10 @@
   <exec_depend>move_base</exec_depend>
   <exec_depend>dwa_local_planner</exec_depend>
   <exec_depend>limo_description</exec_depend>
+  <!-- Arm runtime -->
+  <exec_depend>ros_control</exec_depend>
+  <exec_depend>ros_controllers</exec_depend>
+  <exec_depend>joint_trajectory_controller</exec_depend>
+  <exec_depend>joint_state_controller</exec_depend>
+  <exec_depend>controller_manager</exec_depend>
 </package>

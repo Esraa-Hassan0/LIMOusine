@@ -1,0 +1,336 @@
+<?xml version="1.0"?>
+<!--
+  LIMO Cobot Arm URDF (xacro)
+  ===========================
+  Geometric model of a 6-DOF arm mounted on the LIMO chassis top plate,
+  inspired by the myCobot-280 kinematic chain used on the AgileX LIMO Cobot.
+
+  Coordinate convention (all in base_link frame, z up):
+    * base_link origin is at the wheel-axle midpoint, 0.15 m above the ground.
+    * The arm base is bolted to the chassis top plate, offset:
+        x= 0.03 m (slightly forward of centre)
+        y= 0.00 m
+        z= 0.085 m (top of base_link box, half of base_z_size=0.1 m + 0.035 bracket)
+
+  Arm DH / link lengths (mm → m):
+    Link 0  base plate          h = 0.040 m
+    Link 1  shoulder            L = 0.110 m   (joint1: yaw  about Z)
+    Link 2  upper arm           L = 0.096 m   (joint2: pitch about Y)
+    Link 3  forearm             L = 0.096 m   (joint3: pitch about Y)
+    Link 4  wrist pitch         L = 0.064 m   (joint4: pitch about Y)
+    Link 5  wrist roll          L = 0.040 m   (joint5: roll  about X → mapped to pitch)
+    Link 6  end-effector base   L = 0.030 m   (joint6: yaw  about Z)
+    Gripper left/right fingers: 2×prismatic jaws, max open = 0.04 m (1 cube width)
+
+  All masses / inertias are placeholder estimates suitable for simulation.
+-->
+<robot name="limo_arm" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <!-- ════════════════════════════════════════════════════════════
+       Helper: solid cylinder inertia about its own symmetry axis (Y after origin rpy)
+       ════════════════════════════════════════════════════════════ -->
+  <xacro:macro name="cylinder_inertia" params="m r l">
+    <inertia
+      ixx="${m*(3*r*r + l*l)/12}" ixy="0" ixz="0"
+      iyy="${m*r*r/2}"            iyz="0"
+      izz="${m*(3*r*r + l*l)/12}"/>
+  </xacro:macro>
+
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertia
+      ixx="${m*(y*y+z*z)/12}" ixy="0" ixz="0"
+      iyy="${m*(x*x+z*z)/12}" iyz="0"
+      izz="${m*(x*x+y*y)/12}"/>
+  </xacro:macro>
+
+  <!-- ════════════════════════════════════════════════════════════
+       Arm base plate (fixed to chassis)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_base_link">
+    <visual>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.030" length="0.040"/></geometry>
+      <material name="arm_dark"><color rgba="0.15 0.15 0.15 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.030" length="0.040"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.02"/>
+      <mass value="0.15"/>
+      <xacro:cylinder_inertia m="0.15" r="0.030" l="0.040"/>
+    </inertial>
+  </link>
+
+  <!-- Fixed joint: chassis top-plate → arm base -->
+  <joint name="arm_base_joint" type="fixed">
+    <!-- offset from base_link: forward 0.03 m, up 0.085 m to clear the chassis -->
+    <origin xyz="0.03 0.0 0.085" rpy="0 0 0"/>
+    <parent link="base_link"/>
+    <child  link="arm_base_link"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint1  –  waist (yaw about Z)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link1">
+    <visual>
+      <origin xyz="0 0 0.055" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.022" length="0.110"/></geometry>
+      <material name="arm_grey"><color rgba="0.5 0.5 0.5 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.055" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.022" length="0.110"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.055"/>
+      <mass value="0.12"/>
+      <xacro:cylinder_inertia m="0.12" r="0.022" l="0.110"/>
+    </inertial>
+  </link>
+  <joint name="joint1" type="revolute">
+    <origin xyz="0 0 0.040" rpy="0 0 0"/>
+    <parent link="arm_base_link"/>
+    <child  link="arm_link1"/>
+    <axis   xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="5.0" velocity="1.5"/>
+    <dynamics damping="0.3" friction="0.1"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint2  –  shoulder (pitch about Y)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link2">
+    <visual>
+      <origin xyz="0 0 0.080" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.018" length="0.160"/></geometry>
+      <material name="arm_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.080" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.018" length="0.160"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.080"/>
+      <mass value="0.10"/>
+      <xacro:cylinder_inertia m="0.10" r="0.018" l="0.160"/>
+    </inertial>
+  </link>
+  <joint name="joint2" type="revolute">
+    <origin xyz="0 0 0.110" rpy="0 0 0"/>
+    <parent link="arm_link1"/>
+    <child  link="arm_link2"/>
+    <axis   xyz="0 1 0"/>
+    <!-- shoulder: allow reaching forward-down to floor cubes and backward stow -->
+    <limit lower="-2.0" upper="2.2" effort="5.0" velocity="1.5"/>
+    <dynamics damping="0.3" friction="0.1"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint3  –  elbow (pitch about Y)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link3">
+    <visual>
+      <origin xyz="0 0 0.080" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.016" length="0.160"/></geometry>
+      <material name="arm_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.080" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.016" length="0.160"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.080"/>
+      <mass value="0.08"/>
+      <xacro:cylinder_inertia m="0.08" r="0.016" l="0.160"/>
+    </inertial>
+  </link>
+  <joint name="joint3" type="revolute">
+    <origin xyz="0 0 0.160" rpy="0 0 0"/>
+    <parent link="arm_link2"/>
+    <child  link="arm_link3"/>
+    <axis   xyz="0 1 0"/>
+    <limit lower="-2.6180" upper="2.6180" effort="5.0" velocity="1.5"/>
+    <dynamics damping="0.2" friction="0.1"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint4  –  wrist pitch (about Y)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link4">
+    <visual>
+      <origin xyz="0 0 0.032" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.014" length="0.064"/></geometry>
+      <material name="arm_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.032" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.014" length="0.064"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.032"/>
+      <mass value="0.06"/>
+      <xacro:cylinder_inertia m="0.06" r="0.014" l="0.064"/>
+    </inertial>
+  </link>
+  <joint name="joint4" type="revolute">
+    <origin xyz="0 0 0.160" rpy="0 0 0"/>
+    <parent link="arm_link3"/>
+    <child  link="arm_link4"/>
+    <axis   xyz="0 1 0"/>
+    <limit lower="-2.0944" upper="2.0944" effort="3.0" velocity="2.0"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint5  –  wrist roll (about X in link frame = forearm twist)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link5">
+    <visual>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.013" length="0.040"/></geometry>
+      <material name="arm_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.013" length="0.040"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.020"/>
+      <mass value="0.04"/>
+      <xacro:cylinder_inertia m="0.04" r="0.013" l="0.040"/>
+    </inertial>
+  </link>
+  <joint name="joint5" type="revolute">
+    <origin xyz="0 0 0.064" rpy="0 0 0"/>
+    <parent link="arm_link4"/>
+    <child  link="arm_link5"/>
+    <axis   xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.08" friction="0.03"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       joint6  –  end-effector yaw
+       ════════════════════════════════════════════════════════════ -->
+  <link name="arm_link6">
+    <visual>
+      <origin xyz="0 0 0.015" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.015" length="0.030"/></geometry>
+      <material name="arm_orange"><color rgba="1.0 0.5 0.0 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.015" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.015" length="0.030"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.015"/>
+      <mass value="0.03"/>
+      <xacro:cylinder_inertia m="0.03" r="0.015" l="0.030"/>
+    </inertial>
+  </link>
+  <joint name="joint6" type="revolute">
+    <origin xyz="0 0 0.040" rpy="0 0 0"/>
+    <parent link="arm_link5"/>
+    <child  link="arm_link6"/>
+    <axis   xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.05" friction="0.02"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       Gripper palm (rigid, parented to arm_link6)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="gripper_base_link">
+    <visual>
+      <origin xyz="0 0 0.012" rpy="0 0 0"/>
+      <geometry><box size="0.044 0.030 0.024"/></geometry>
+      <material name="arm_orange"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.012" rpy="0 0 0"/>
+      <geometry><box size="0.044 0.030 0.024"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.012"/>
+      <mass value="0.025"/>
+      <xacro:box_inertia m="0.025" x="0.044" y="0.030" z="0.024"/>
+    </inertial>
+  </link>
+  <joint name="gripper_base_joint" type="fixed">
+    <origin xyz="0 0 0.030" rpy="0 0 0"/>
+    <parent link="arm_link6"/>
+    <child  link="gripper_base_link"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       Left finger (prismatic, slides along +Y)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="gripper_left_link">
+    <visual>
+      <origin xyz="0 0 0.016" rpy="0 0 0"/>
+      <geometry><box size="0.010 0.008 0.032"/></geometry>
+      <material name="arm_orange"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.016" rpy="0 0 0"/>
+      <geometry><box size="0.010 0.008 0.032"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.016"/>
+      <mass value="0.008"/>
+      <xacro:box_inertia m="0.008" x="0.010" y="0.008" z="0.032"/>
+    </inertial>
+  </link>
+  <joint name="gripper_left_joint" type="prismatic">
+    <origin xyz="0 0.015 0" rpy="0 0 0"/>
+    <parent link="gripper_base_link"/>
+    <child  link="gripper_left_link"/>
+    <axis   xyz="0 1 0"/>
+    <!-- 0 = fully closed, 0.02 = fully open (half-gap = 0.02 m per finger) -->
+    <limit lower="0.0" upper="0.02" effort="2.0" velocity="0.1"/>
+    <dynamics damping="0.05" friction="0.02"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       Right finger (prismatic, slides along -Y, mirrored)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="gripper_right_link">
+    <visual>
+      <origin xyz="0 0 0.016" rpy="0 0 0"/>
+      <geometry><box size="0.010 0.008 0.032"/></geometry>
+      <material name="arm_orange"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.016" rpy="0 0 0"/>
+      <geometry><box size="0.010 0.008 0.032"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0.016"/>
+      <mass value="0.008"/>
+      <xacro:box_inertia m="0.008" x="0.010" y="0.008" z="0.032"/>
+    </inertial>
+  </link>
+  <joint name="gripper_right_joint" type="prismatic">
+    <origin xyz="0 -0.015 0" rpy="0 0 0"/>
+    <parent link="gripper_base_link"/>
+    <child  link="gripper_right_link"/>
+    <axis   xyz="0 -1 0"/>
+    <limit lower="0.0" upper="0.02" effort="2.0" velocity="0.1"/>
+    <dynamics damping="0.05" friction="0.02"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════════════════════
+       Virtual end-effector link (zero-mass, used as IK reference)
+       ════════════════════════════════════════════════════════════ -->
+  <link name="ee_link"/>
+  <joint name="ee_joint" type="fixed">
+    <!-- 24 mm palm + 32 mm finger length = 56 mm to fingertip plane -->
+    <origin xyz="0 0 0.056" rpy="0 0 0"/>
+    <parent link="gripper_base_link"/>
+    <child  link="ee_link"/>
+  </joint>
+
+</robot>

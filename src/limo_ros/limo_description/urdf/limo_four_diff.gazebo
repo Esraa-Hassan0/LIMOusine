@@ -3,11 +3,10 @@
 <robot name="limo_four_diff" xmlns:xacro="http://ros.org/wiki/xacro">
     <xacro:include filename="$(find limo_description)/urdf/limo_gazebo.gazebo" />
 
-    <!-- Actuator configurations -->
-    <xacro:limo_wheel_transmission wheel_prefix="front_right" />
-    <xacro:limo_wheel_transmission wheel_prefix="front_left" />
-    <xacro:limo_wheel_transmission wheel_prefix="rear_left" />
-    <xacro:limo_wheel_transmission wheel_prefix="rear_right" />
+    <!-- Wheel transmissions removed: four_diff_controller (skid-steer plugin) drives
+         the wheel joints directly. Leaving <transmission> tags in the URDF causes
+         arm_gazebo_ros_control (loaded by limo_arm.gazebo) to claim the wheel joints
+         and hold them at zero velocity, preventing the robot from moving. -->
     <!-- Controller configurations -->
     <xacro:gazebo_laser frame_prefix="laser" />
     <xacro:gazebo_depth_camera frame_prefix="depth_camera" />

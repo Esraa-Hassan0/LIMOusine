@@ -1,0 +1,50 @@
+# ros_control controller configuration for the LIMO arm.
+# Loaded into /arm namespace (matches robotNamespace in limo_arm.gazebo).
+#
+# arm_traj_controller: JointTrajectoryController – used by arm_controller.py
+#   to send multi-point trajectories for pre-grasp, grasp, carry, and transfer.
+# gripper_controller:  JointTrajectoryController – drives both fingers together.
+# joint_state_controller: publishes /arm/joint_states so robot_state_publisher
+#   can broadcast arm TF frames.
+
+joint_state_controller:
+  type: joint_state_controller/JointStateController
+  publish_rate: 50
+
+arm_traj_controller:
+  type: position_controllers/JointTrajectoryController
+  joints:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - joint6
+  gains:
+    joint1: {p: 100, d: 10, i: 1, i_clamp: 10}
+    joint2: {p: 100, d: 10, i: 1, i_clamp: 10}
+    joint3: {p: 100, d: 10, i: 1, i_clamp: 10}
+    joint4: {p:  80, d:  8, i: 1, i_clamp:  8}
+    joint5: {p:  60, d:  6, i: 1, i_clamp:  6}
+    joint6: {p:  60, d:  6, i: 1, i_clamp:  6}
+  constraints:
+    goal_time: 2.0
+    stopped_velocity_tolerance: 0.05
+  stop_trajectory_duration: 0.5
+  state_publish_rate: 25
+  action_monitor_rate: 10
+
+gripper_controller:
+  type: position_controllers/JointTrajectoryController
+  joints:
+    - gripper_left_joint
+    - gripper_right_joint
+  gains:
+    gripper_left_joint:  {p: 50, d: 5, i: 0.5, i_clamp: 5}
+    gripper_right_joint: {p: 50, d: 5, i: 0.5, i_clamp: 5}
+  constraints:
+    goal_time: 3.0
+    stopped_velocity_tolerance: 0.01
+  stop_trajectory_duration: 0.3
+  state_publish_rate: 25
+  action_monitor_rate: 10
