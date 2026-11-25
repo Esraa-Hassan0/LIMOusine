@@ -19,8 +19,19 @@
   <!-- limo_four_diff.gazebo needs robot_namespace; "/" = no namespace. -->
   <param name="robot_description" command="$(find xacro)/xacro $(arg robot_xacro) robot_namespace:=/"/>
   <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -Y $(arg yaw)" output="screen"/>
-  <!-- Wheel joints have no state source in this sim; publish zeros so TF has
-       wheel frames (cosmetic: fixes RViz RobotModel errors). -->
-  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher"/>
+  <!-- joint_state_publisher only for non-wheel joints (IMU, laser, camera fixed links).
+       The skid-steer plugin owns wheel joint states; publishing zeros for them here
+       would fight the plugin and make wheels appear not to move in RViz.
+       Exclude wheel joints so robot_state_publisher gets real states from Gazebo. -->
+  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
+    <rosparam param="source_list">[]</rosparam>
+    <!-- Lock wheel joints out: skid-steer plugin publishes their real positions -->
+    <rosparam param="zeros">
+      front_left_wheel: 0
+      front_right_wheel: 0
+      rear_left_wheel: 0
+      rear_right_wheel: 0
+    </rosparam>
+  </node>
   <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher"/>
 </launch>

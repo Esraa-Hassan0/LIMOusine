@@ -23,6 +23,7 @@ apt update && apt install -y ros-noetic-desktop-full ros-noetic-gmapping ros-noe
 xhost +local:docker
 
 # build (the AgileX package limo_ros must be in the same src/ folder)
+source /opt/ros/noetic/setup.bash
 cd ~/LIMOusine && catkin_make && source devel/setup.bash
 chmod +x src/limo_cup/scripts/*.py          # needed after extracting a tarball
 

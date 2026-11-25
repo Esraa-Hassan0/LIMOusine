@@ -51,10 +51,12 @@
     </gazebo>
 
     <gazebo>
-        <plugin name="gazebo_ros_control" filename="libgazebo_ros_control.so">
-            <robotNamespace>$(arg robot_namespace)</robotNamespace>
-        </plugin>
-
+        <!-- gazebo_ros_control removed: it conflicts with the skid-steer plugin.
+             Both plugins claim the wheel joints via VelocityJointInterface; with no
+             controller_manager spawning controllers, gazebo_ros_control holds the
+             joints at zero torque and fights the skid-steer plugin, causing barely
+             perceptible wheel motion.  The skid-steer plugin drives /cmd_vel
+             directly and needs no ros_control stack. -->
         <plugin name="four_diff_controller" filename="libgazebo_ros_skid_steer_drive.so">
             <updateRate>100.0</updateRate>
             <robotNamespace>$(arg robot_namespace)</robotNamespace>
