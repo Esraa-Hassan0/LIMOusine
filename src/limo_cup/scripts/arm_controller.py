@@ -63,7 +63,11 @@ POSE_TRANSFER_RELEASE = [0.0, -0.10, 1.10, -1.00, 0.0, 0.0]
 
 # Gripper positions
 GRIPPER_OPEN   = 0.025   # fully open (40 mm combined gap)
-GRIPPER_CLOSED = 0.002   # almost fully closed (holds a 4 cm cube)
+# Geometry: joint origin at y=±0.012 m, finger half-width = 0.004 m.
+# Inner face position = 0.012 + p − 0.004 = 0.008 + p.
+# 4 cm cube half-width = 0.020 m → inner face must reach 0.020 m → p = 0.012.
+# Use 0.012 (exact contact) for a firm but not crushing grip.
+GRIPPER_CLOSED = 0.012   # inner face at exactly 20 mm — contacts a 4 cm cube
 
 # Duration constants (seconds)
 DUR_FAST   = 1.5
@@ -93,13 +97,14 @@ class ArmController:
 
         # ── gripper publishers ───────────────────────────────────────────
         # effort_controllers/JointPositionController → publishes position set-point
+        # latch=True: last command is replayed to any late-subscribing controller.
         self._gripper_l_pub = rospy.Publisher(
             "/gripper_left_position_controller/command",
-            Float64, queue_size=1,
+            Float64, queue_size=1, latch=True,
         )
         self._gripper_r_pub = rospy.Publisher(
             "/gripper_right_position_controller/command",
-            Float64, queue_size=1,
+            Float64, queue_size=1, latch=True,
         )
 
         # ── services ─────────────────────────────────────────────────────
@@ -142,17 +147,26 @@ class ArmController:
         return ok
 
     def _set_gripper(self, position, settle_time=0.6):
-        """Publish gripper position set-point and wait for it to settle."""
+        """Publish gripper position set-point and wait for it to settle.
+        Guards against publish() to a closed topic (node shutdown race)."""
+        if rospy.is_shutdown():
+            return
         msg = Float64(data=position)
-        self._gripper_l_pub.publish(msg)
-        self._gripper_r_pub.publish(msg)
+        try:
+            self._gripper_l_pub.publish(msg)
+            self._gripper_r_pub.publish(msg)
+        except rospy.ROSException as exc:
+            rospy.logwarn("[arm] gripper publish failed: %s", exc)
+            return
         rospy.sleep(settle_time)
 
     def _gripper_has_contact(self):
-        """Heuristic: left finger did not reach the full CLOSED set-point
-        → something is in the way → cube is gripped."""
+        """Heuristic: left finger did not reach the CLOSED set-point
+        → something is in the way → cube is gripped.
+        A 4 cm cube stops the finger at ~0.008 m; we expect actual > 0.012 m
+        if the gripper is blocked (contact), and ≤ 0.012 m if it closed freely."""
         actual = self._joint_pos("gripper_left_joint")
-        # If finger is > 2 mm away from commanded closed position, we have contact
+        # Contact if finger is more than 2 mm above the commanded closed position
         return actual > (GRIPPER_CLOSED + 0.002)
 
     # ── service handlers ─────────────────────────────────────────────────────

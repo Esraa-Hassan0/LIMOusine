@@ -226,15 +226,19 @@
        Mounted on the flange; opens ~40 mm across.
        Left finger moves in +y, right in −y (mimic).
   ════════════════════════════════════════════ -->
+  <!-- gripper_base: bar that spans between the two fingers.
+       Y-width trimmed to 0.030 m so the finger joints at y=±0.012 sit
+       near the outer edges of the base (finger outer face at ±0.016 m,
+       base half-width at ±0.015 m → fingers are flush with the base edge). -->
   <link name="gripper_base">
     <visual>
       <origin xyz="0 0 0.015" rpy="0 0 0"/>
-      <geometry><box size="0.040 0.060 0.030"/></geometry>
+      <geometry><box size="0.040 0.030 0.030"/></geometry>
       <material name="arm_black"/>
     </visual>
     <collision>
       <origin xyz="0 0 0.015" rpy="0 0 0"/>
-      <geometry><box size="0.040 0.060 0.030"/></geometry>
+      <geometry><box size="0.040 0.030 0.030"/></geometry>
     </collision>
     <inertial>
       <mass value="0.060"/>
