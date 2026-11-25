@@ -57,6 +57,7 @@ def wall_transfer_pose(cube_xy, own_side, wall_y=0.0, standoff=0.30):
 
 
 if __name__ == "__main__":
+    # Quick demo / self-test: run `python3 cube_selector.py`
     cubes = [
         {"id": "r", "color": "red", "x": -1.2, "y": -1.0},
         {"id": "y", "color": "yellow", "x": 0.1, "y": -0.5},
