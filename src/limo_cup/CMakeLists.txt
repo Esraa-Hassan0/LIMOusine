@@ -4,6 +4,7 @@ project(limo_cup)
 find_package(catkin REQUIRED COMPONENTS
   rospy std_msgs std_srvs geometry_msgs sensor_msgs nav_msgs
   move_base_msgs actionlib tf2_ros tf2_geometry_msgs cv_bridge
+  control_msgs trajectory_msgs
 )
 
 catkin_package()
@@ -22,6 +23,7 @@ catkin_install_python(PROGRAMS
   scripts/costmap_probe.py
   scripts/virtual_wall.py
   scripts/arm_controller.py
+  scripts/cube_grab_demo.py
   scripts/mission_fsm.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )

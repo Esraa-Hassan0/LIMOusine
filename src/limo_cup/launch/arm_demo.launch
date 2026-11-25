@@ -1,0 +1,95 @@
+<?xml version="1.0"?>
+<!--
+  arm_demo.launch — LIMO Pro Cobot with myCobot 280 Pi arm in Gazebo.
+
+  Starts:
+    • Gazebo arena with the full LIMO + arm URDF
+    • ros_control controller manager + arm/gripper controllers
+    • arm_controller.py (pick/transfer/stow services)
+    • sim_cube_oracle.py (publishes cube positions from Gazebo ground truth)
+    • A simple cube-grab demo node that calls pick, then transfer, then stow
+
+  Usage:
+    roslaunch limo_cup arm_demo.launch
+
+  To test manually with rosservice:
+    rosservice call /limo_cup/arm/stow
+    rosservice call /limo_cup/arm/pick
+    rosservice call /limo_cup/arm/transfer
+-->
+<launch>
+  <arg name="world"       default="$(find limo_cup)/worlds/arena.world"/>
+  <arg name="gui"         default="true"/>
+  <arg name="cube_source" default="oracle"/>
+
+  <!-- ── 1. Gazebo arena with LIMO Pro + arm ─────────────────────────── -->
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name" value="$(arg world)"/>
+    <arg name="gui"        value="$(arg gui)"/>
+    <arg name="paused"     value="false"/>
+    <arg name="use_sim_time" value="true"/>
+  </include>
+
+  <!-- Robot description: LIMO four-wheel-diff + myCobot 280 arm -->
+  <param name="robot_description"
+         command="$(find xacro)/xacro
+                  $(find limo_description)/urdf/limo_four_diff.xacro
+                  robot_namespace:=/
+                  with_arm:=true"/>
+
+  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model"
+        args="-urdf -param robot_description -model limo -x 0.0 -y -0.8 -Y 0.0"
+        output="screen"/>
+
+  <!-- ── 2. Robot state publisher ────────────────────────────────────── -->
+  <!-- Wheel joints come from the skid-steer plugin; arm joints from ros_control. -->
+  <node name="robot_state_publisher" pkg="robot_state_publisher"
+        type="robot_state_publisher" output="screen"/>
+
+  <!-- joint_state_publisher provides wheel joint states (zeros) so
+       robot_state_publisher can publish the full TF tree immediately. -->
+  <node name="joint_state_publisher" pkg="joint_state_publisher"
+        type="joint_state_publisher">
+    <rosparam param="source_list">[/arm_joint_state_controller/joint_states]</rosparam>
+    <rosparam param="zeros">
+      front_left_wheel:  0
+      front_right_wheel: 0
+      rear_left_wheel:   0
+      rear_right_wheel:  0
+    </rosparam>
+  </node>
+
+  <!-- ── 3. ros_control: arm + gripper controllers ───────────────────── -->
+  <!-- Load controller parameters -->
+  <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load"/>
+
+  <!-- Spawn the controllers after Gazebo has loaded the robot -->
+  <node name="arm_controller_spawner" pkg="controller_manager"
+        type="spawner" respawn="false" output="screen"
+        args="arm_joint_state_controller
+              arm_trajectory_controller
+              gripper_left_position_controller
+              gripper_right_position_controller"/>
+
+  <!-- ── 4. Cube oracle (simulation ground truth) ────────────────────── -->
+  <node pkg="limo_cup" type="sim_cube_oracle.py" name="sim_cube_oracle"
+        output="screen">
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
+
+  <!-- ── 5. Arm controller (pick/transfer/stow services) ─────────────── -->
+  <node pkg="limo_cup" type="arm_controller.py" name="arm_controller"
+        output="screen">
+    <param name="simulate_only" value="false"/>
+  </node>
+
+  <!-- ── 6. Autonomous cube-grab demo ────────────────────────────────── -->
+  <!--
+    Waits 5 s for everything to initialise, then calls:
+      1) stow  → 2) pick  → 3) transfer  → 4) stow  (once per cube)
+    Comment this node out to control the arm manually via rosservice.
+  -->
+  <node name="cube_grab_demo" pkg="limo_cup" type="cube_grab_demo.py"
+        output="screen"/>
+
+</launch>

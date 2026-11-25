@@ -1,37 +1,65 @@
 <?xml version="1.0"?>
-<!-- Gazebo arena + LIMO robot. Requires AgileX limo_description (ROS1 branch).
-     Verify the xacro name below with: ls $(rospack find limo_description)/urdf -->
+<!--
+  Gazebo arena + LIMO Pro Cobot (myCobot 280 arm + gripper).
+  Requires AgileX limo_description (ROS1 branch).
+
+  Args:
+    with_arm  (default true)  — include the myCobot 280 arm URDF
+    gui       (default true)  — show Gazebo GUI
+-->
 <launch>
-  <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
-  <arg name="robot_xacro" default="$(find limo_description)/urdf/limo_four_diff.xacro"/>
-  <arg name="x" default="0.0"/>
-  <arg name="y" default="-0.8"/>
-  <arg name="yaw" default="0.0"/>
-  <arg name="gui" default="true"/>
+  <arg name="world"     default="$(find limo_cup)/worlds/arena.world"/>
+  <arg name="x"         default="0.0"/>
+  <arg name="y"         default="-0.8"/>
+  <arg name="yaw"       default="0.0"/>
+  <arg name="gui"       default="true"/>
+  <arg name="with_arm"  default="true"/>
 
   <include file="$(find gazebo_ros)/launch/empty_world.launch">
-    <arg name="world_name" value="$(arg world)"/>
-    <arg name="gui" value="$(arg gui)"/>
-    <arg name="paused" value="false"/>
+    <arg name="world_name"   value="$(arg world)"/>
+    <arg name="gui"          value="$(arg gui)"/>
+    <arg name="paused"       value="false"/>
     <arg name="use_sim_time" value="true"/>
   </include>
 
-  <!-- limo_four_diff.gazebo needs robot_namespace; "/" = no namespace. -->
-  <param name="robot_description" command="$(find xacro)/xacro $(arg robot_xacro) robot_namespace:=/"/>
-  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -Y $(arg yaw)" output="screen"/>
-  <!-- joint_state_publisher only for non-wheel joints (IMU, laser, camera fixed links).
-       The skid-steer plugin owns wheel joint states; publishing zeros for them here
-       would fight the plugin and make wheels appear not to move in RViz.
-       Exclude wheel joints so robot_state_publisher gets real states from Gazebo. -->
-  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
-    <rosparam param="source_list">[]</rosparam>
-    <!-- Lock wheel joints out: skid-steer plugin publishes their real positions -->
+  <!-- Robot description: LIMO four-wheel-diff + myCobot 280 arm (when with_arm=true) -->
+  <param name="robot_description"
+         command="$(find xacro)/xacro
+                  $(find limo_description)/urdf/limo_four_diff.xacro
+                  robot_namespace:=/
+                  with_arm:=$(arg with_arm)"/>
+
+  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model"
+        args="-urdf -param robot_description -model limo
+              -x $(arg x) -y $(arg y) -Y $(arg yaw)"
+        output="screen"/>
+
+  <!-- joint_state_publisher merges wheel zeros + arm joint states.
+       The skid-steer plugin owns the wheel joint states from Gazebo;
+       arm joint states come from ros_control's JointStateController. -->
+  <node name="joint_state_publisher" pkg="joint_state_publisher"
+        type="joint_state_publisher">
+    <rosparam param="source_list">[/arm_joint_state_controller/joint_states]</rosparam>
     <rosparam param="zeros">
-      front_left_wheel: 0
+      front_left_wheel:  0
       front_right_wheel: 0
-      rear_left_wheel: 0
-      rear_right_wheel: 0
+      rear_left_wheel:   0
+      rear_right_wheel:  0
     </rosparam>
   </node>
-  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher"/>
+
+  <node name="robot_state_publisher" pkg="robot_state_publisher"
+        type="robot_state_publisher"/>
+
+  <!-- ── ros_control: arm + gripper controllers (only when arm present) ── -->
+  <group if="$(arg with_arm)">
+    <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load"/>
+    <node name="arm_controller_spawner" pkg="controller_manager"
+          type="spawner" respawn="false" output="screen"
+          args="arm_joint_state_controller
+                arm_trajectory_controller
+                gripper_left_position_controller
+                gripper_right_position_controller"/>
+  </group>
+
 </launch>

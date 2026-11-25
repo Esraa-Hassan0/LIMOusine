@@ -1,0 +1,394 @@
+<?xml version="1.0"?>
+<!--
+  myCobot 280 Pi — 6-DOF arm + parallel gripper
+  Mounted on the LIMO Pro top plate (base_link, +x = forward).
+
+  Joint layout (matches real hardware DH params):
+    arm_base_link  (fixed to LIMO base_link, top of chassis)
+    joint1  (z-axis, shoulder pan)         → link1
+    joint2  (y-axis, shoulder pitch)       → link2
+    joint3  (y-axis, elbow)                → link3
+    joint4  (y-axis, wrist pitch)          → link4
+    joint5  (z-axis, wrist yaw)            → link5
+    joint6  (y-axis, wrist roll)           → link6  = flange
+    gripper_base_joint (fixed)             → gripper_base
+    gripper_left_joint  (prismatic)        → gripper_left_finger
+    gripper_right_joint (prismatic, mimic) → gripper_right_finger
+
+  The Gazebo ros_control "position" interface drives joint1-6.
+  The gripper uses a GazeboRosControlPlugin + effort_controllers/JointPositionController.
+
+  Link lengths from myCobot 280 official DH (millimetres → metres):
+    Link1 height   : 131.56 mm   (d1)
+    Link2 length   : 110.4  mm   (a2)
+    Link3 length   :  96.0  mm   (a3)
+    Link4 length   :  96.0  mm   (a4)
+    Link5 height   :  73.18 mm   (d5)
+    Link6 (flange) :  48.6  mm   (d6)
+-->
+<robot name="mycobot280" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <!-- ════════════════════════════════════════════
+       Colour helpers
+  ════════════════════════════════════════════ -->
+  <material name="arm_white">
+    <color rgba="0.95 0.95 0.95 1.0"/>
+  </material>
+  <material name="arm_black">
+    <color rgba="0.1 0.1 0.1 1.0"/>
+  </material>
+  <material name="arm_blue">
+    <color rgba="0.15 0.52 0.86 1.0"/>
+  </material>
+  <material name="gripper_grey">
+    <color rgba="0.5 0.5 0.5 1.0"/>
+  </material>
+
+  <!-- ════════════════════════════════════════════
+       Mount plate (fixed to LIMO base_link)
+       Sits 60 mm above base_link origin (top of chassis plate)
+  ════════════════════════════════════════════ -->
+  <link name="arm_base_link">
+    <visual>
+      <origin xyz="0 0 0.01" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.035" length="0.020"/></geometry>
+      <material name="arm_black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.01" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.035" length="0.020"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.100"/>
+      <origin xyz="0 0 0"/>
+      <inertia ixx="3e-5" ixy="0" ixz="0" iyy="3e-5" iyz="0" izz="6e-5"/>
+    </inertial>
+  </link>
+
+  <!-- Link1: shoulder hub -->
+  <link name="arm_link1">
+    <visual>
+      <origin xyz="0 0 0.065" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.030" length="0.131"/></geometry>
+      <material name="arm_white"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.065" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.030" length="0.131"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.250"/>
+      <origin xyz="0 0 0.065"/>
+      <inertia ixx="4e-4" ixy="0" ixz="0" iyy="4e-4" iyz="0" izz="1e-4"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint1" type="revolute">
+    <parent link="arm_base_link"/>
+    <child  link="arm_link1"/>
+    <origin xyz="0 0 0.020" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.879" upper="2.879" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <!-- Link2: upper arm -->
+  <link name="arm_link2">
+    <visual>
+      <origin xyz="0.055 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.025" length="0.110"/></geometry>
+      <material name="arm_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0.055 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.025" length="0.110"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.200"/>
+      <origin xyz="0.055 0 0"/>
+      <inertia ixx="1e-4" ixy="0" ixz="0" iyy="2e-4" iyz="0" izz="2e-4"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint2" type="revolute">
+    <parent link="arm_link1"/>
+    <child  link="arm_link2"/>
+    <origin xyz="0 0 0.1316" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.879" upper="2.879" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <!-- Link3: forearm -->
+  <link name="arm_link3">
+    <visual>
+      <origin xyz="0.048 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.022" length="0.096"/></geometry>
+      <material name="arm_white"/>
+    </visual>
+    <collision>
+      <origin xyz="0.048 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.022" length="0.096"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.150"/>
+      <origin xyz="0.048 0 0"/>
+      <inertia ixx="8e-5" ixy="0" ixz="0" iyy="1.5e-4" iyz="0" izz="1.5e-4"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint3" type="revolute">
+    <parent link="arm_link2"/>
+    <child  link="arm_link3"/>
+    <origin xyz="0.1104 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.879" upper="2.879" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.08" friction="0.05"/>
+  </joint>
+
+  <!-- Link4: wrist section 1 -->
+  <link name="arm_link4">
+    <visual>
+      <origin xyz="0.048 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.020" length="0.096"/></geometry>
+      <material name="arm_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0.048 0 0" rpy="0 1.5708 0"/>
+      <geometry><cylinder radius="0.020" length="0.096"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.100"/>
+      <origin xyz="0.048 0 0"/>
+      <inertia ixx="5e-5" ixy="0" ixz="0" iyy="9e-5" iyz="0" izz="9e-5"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint4" type="revolute">
+    <parent link="arm_link3"/>
+    <child  link="arm_link4"/>
+    <origin xyz="0.096 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.879" upper="2.879" effort="2.0" velocity="2.0"/>
+    <dynamics damping="0.08" friction="0.05"/>
+  </joint>
+
+  <!-- Link5: wrist yaw -->
+  <link name="arm_link5">
+    <visual>
+      <origin xyz="0 0 0.036" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.018" length="0.073"/></geometry>
+      <material name="arm_white"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.036" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.018" length="0.073"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.080"/>
+      <origin xyz="0 0 0.036"/>
+      <inertia ixx="4e-5" ixy="0" ixz="0" iyy="4e-5" iyz="0" izz="2e-5"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint5" type="revolute">
+    <parent link="arm_link4"/>
+    <child  link="arm_link5"/>
+    <origin xyz="0.096 0 0" rpy="0 -1.5708 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.879" upper="2.879" effort="1.0" velocity="2.0"/>
+    <dynamics damping="0.05" friction="0.03"/>
+  </joint>
+
+  <!-- Link6: flange / tool mount -->
+  <link name="arm_link6">
+    <visual>
+      <origin xyz="0 0 0.024" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.015" length="0.049"/></geometry>
+      <material name="arm_black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.024" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.015" length="0.049"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.050"/>
+      <origin xyz="0 0 0.024"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+    </inertial>
+  </link>
+  <joint name="arm_joint6" type="revolute">
+    <parent link="arm_link5"/>
+    <child  link="arm_link6"/>
+    <origin xyz="0 0 0.0732" rpy="0 1.5708 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3.14159" upper="3.14159" effort="1.0" velocity="3.0"/>
+    <dynamics damping="0.05" friction="0.03"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════
+       Gripper (parallel, 2-finger adaptive)
+       Mounted on the flange; opens ~40 mm across.
+       Left finger moves in +y, right in −y (mimic).
+  ════════════════════════════════════════════ -->
+  <!-- gripper_base: bar that spans between the two fingers.
+       Y-width trimmed to 0.030 m so the finger joints at y=±0.012 sit
+       near the outer edges of the base (finger outer face at ±0.016 m,
+       base half-width at ±0.015 m → fingers are flush with the base edge). -->
+  <link name="gripper_base">
+    <visual>
+      <origin xyz="0 0 0.015" rpy="0 0 0"/>
+      <geometry><box size="0.040 0.030 0.030"/></geometry>
+      <material name="arm_black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.015" rpy="0 0 0"/>
+      <geometry><box size="0.040 0.030 0.030"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.060"/>
+      <origin xyz="0 0 0.015"/>
+      <inertia ixx="2e-5" ixy="0" ixz="0" iyy="2e-5" iyz="0" izz="2e-5"/>
+    </inertial>
+  </link>
+  <joint name="gripper_base_joint" type="fixed">
+    <!-- Mount the gripper at arm_link4's distal (+x) end.  This is the
+         visible tip of the blue final arm section, rather than mid-wrist. -->
+    <parent link="arm_link4"/>
+    <child  link="gripper_base"/>
+    <!-- Rotate local +z (jaw length) onto the arm's +x tool direction. -->
+    <origin xyz="0.096 0 0" rpy="0 1.5708 0"/>
+  </joint>
+
+  <link name="gripper_left_finger">
+    <visual>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.012 0.008 0.040"/></geometry>
+      <material name="gripper_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.012 0.008 0.040"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.015"/>
+      <origin xyz="0 0 0.020"/>
+      <inertia ixx="4e-6" ixy="0" ixz="0" iyy="4e-6" iyz="0" izz="1e-6"/>
+    </inertial>
+  </link>
+  <joint name="gripper_left_joint" type="prismatic">
+    <parent link="gripper_base"/>
+    <child  link="gripper_left_finger"/>
+    <origin xyz="0 0.012 0.030" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <!-- 0 = fully closed, 0.025 = fully open (40 mm across both fingers) -->
+    <limit lower="0.0" upper="0.025" effort="10.0" velocity="0.1"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <link name="gripper_right_finger">
+    <visual>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.012 0.008 0.040"/></geometry>
+      <material name="gripper_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.012 0.008 0.040"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.015"/>
+      <origin xyz="0 0 0.020"/>
+      <inertia ixx="4e-6" ixy="0" ixz="0" iyy="4e-6" iyz="0" izz="1e-6"/>
+    </inertial>
+  </link>
+  <joint name="gripper_right_joint" type="prismatic">
+    <parent link="gripper_base"/>
+    <child  link="gripper_right_finger"/>
+    <origin xyz="0 -0.012 0.030" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="0.025" effort="10.0" velocity="0.1"/>
+    <dynamics damping="0.1" friction="0.05"/>
+    <mimic joint="gripper_left_joint" multiplier="1.0" offset="0.0"/>
+  </joint>
+
+  <!-- Tool-centre-point frame (tip of the gripper, between the fingers) -->
+  <link name="gripper_tcp"/>
+  <joint name="gripper_tcp_joint" type="fixed">
+    <parent link="gripper_base"/>
+    <child  link="gripper_tcp"/>
+    <origin xyz="0 0 0.070" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ════════════════════════════════════════════
+       Gazebo ros_control plugin — NOTE: only ONE
+       libgazebo_ros_control plugin may exist per
+       robot model.  The arm shares the single
+       plugin instance already added by
+       limo_four_diff.gazebo (via limo_gazebo.gazebo).
+       DO NOT add a second plugin here — it would
+       orphan the arm joints from the HW interface.
+       The plugin declaration lives in
+       limo_gazebo_control.gazebo (included from
+       limo_four_diff.gazebo).
+  ════════════════════════════════════════════ -->
+  <!-- (no extra plugin here: shared with LIMO base) -->
+
+  <!-- Per-joint Gazebo material / friction overrides -->
+  <gazebo reference="arm_base_link"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="arm_link1"><material>Gazebo/White</material></gazebo>
+  <gazebo reference="arm_link2"><material>Gazebo/Blue</material></gazebo>
+  <gazebo reference="arm_link3"><material>Gazebo/White</material></gazebo>
+  <gazebo reference="arm_link4"><material>Gazebo/Blue</material></gazebo>
+  <gazebo reference="arm_link5"><material>Gazebo/White</material></gazebo>
+  <gazebo reference="arm_link6"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="gripper_base"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="gripper_left_finger">
+    <material>Gazebo/Grey</material>
+    <mu1>1.5</mu1><mu2>1.5</mu2>
+    <kp>1000000.0</kp><kd>100.0</kd>
+  </gazebo>
+  <gazebo reference="gripper_right_finger">
+    <material>Gazebo/Grey</material>
+    <mu1>1.5</mu1><mu2>1.5</mu2>
+    <kp>1000000.0</kp><kd>100.0</kd>
+  </gazebo>
+
+  <!-- ════════════════════════════════════════════
+       ros_control transmissions (position interface)
+  ════════════════════════════════════════════ -->
+  <xacro:macro name="arm_transmission" params="joint">
+    <transmission name="${joint}_trans">
+      <type>transmission_interface/SimpleTransmission</type>
+      <joint name="${joint}">
+        <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+      </joint>
+      <actuator name="${joint}_motor">
+        <mechanicalReduction>1</mechanicalReduction>
+      </actuator>
+    </transmission>
+  </xacro:macro>
+
+  <xacro:arm_transmission joint="arm_joint1"/>
+  <xacro:arm_transmission joint="arm_joint2"/>
+  <xacro:arm_transmission joint="arm_joint3"/>
+  <xacro:arm_transmission joint="arm_joint4"/>
+  <xacro:arm_transmission joint="arm_joint5"/>
+  <xacro:arm_transmission joint="arm_joint6"/>
+
+  <!-- Gripper uses effort interface so the controller can sense grasping force -->
+  <transmission name="gripper_left_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="gripper_left_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="gripper_left_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="gripper_right_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="gripper_right_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="gripper_right_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+
+</robot>
