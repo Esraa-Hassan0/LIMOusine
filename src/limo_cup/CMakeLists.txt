@@ -13,6 +13,10 @@ catkin_install_python(PROGRAMS
   scripts/cube_detector.py
   scripts/cube_selector.py
   scripts/frontier.py
+  scripts/map_obstacles.py
+  scripts/odom_fusion.py
+  scripts/cube_layer.py
+  scripts/spawn_cube.py
   scripts/nav_utils.py
   scripts/sim_cube_oracle.py
   scripts/costmap_probe.py
