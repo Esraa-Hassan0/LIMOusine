@@ -1,13 +1,19 @@
 <?xml version="1.0"?>
-<!-- Gazebo arena + LIMO robot. Requires AgileX limo_description (ROS1 branch).
-     Verify the xacro name below with: ls $(rospack find limo_description)/urdf -->
+<!-- Gazebo arena + LIMO Cobot (LIMO Pro + myCobot 280 + gripper).
+     Self-contained: the robot is urdf/limo_cobot.xacro (primitive shapes, dimensions in
+     config/arm.yaml). It does NOT need the limo_description package. -->
 <launch>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
-  <arg name="robot_xacro" default="$(find limo_description)/urdf/limo_four_diff.xacro"/>
+  <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
+  <arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>
   <arg name="x" default="0.0"/>
   <arg name="y" default="-0.8"/>
   <arg name="yaw" default="0.0"/>
   <arg name="gui" default="true"/>
+  <!-- lower these on a slow machine (software rendering): cam_w:=320 cam_h:=240 cam_rate:=5 -->
+  <arg name="cam_w" default="640"/>
+  <arg name="cam_h" default="480"/>
+  <arg name="cam_rate" default="10"/>
 
   <include file="$(find gazebo_ros)/launch/empty_world.launch">
     <arg name="world_name" value="$(arg world)"/>
@@ -16,36 +22,26 @@
     <arg name="use_sim_time" value="true"/>
   </include>
 
-  <!-- limo_four_diff.gazebo needs robot_namespace; "/" = no namespace. -->
-  <param name="robot_description" command="$(find xacro)/xacro $(arg robot_xacro) robot_namespace:=/"/>
-  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -Y $(arg yaw)" output="screen"/>
-  <!-- joint_state_publisher only for non-wheel joints (IMU, laser, camera fixed links).
-       The skid-steer plugin owns wheel joint states; publishing zeros for them here
-       would fight the plugin and make wheels appear not to move in RViz.
-       The arm joint states come from /arm/joint_states via the arm_gazebo_ros_control
-       plugin – robot_state_publisher merges both sources automatically. -->
-  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
-    <rosparam param="source_list">["/arm/joint_states"]</rosparam>
-    <!-- Lock wheel joints out: skid-steer plugin publishes their real positions -->
-    <rosparam param="zeros">
-      front_left_wheel: 0
-      front_right_wheel: 0
-      rear_left_wheel: 0
-      rear_right_wheel: 0
-    </rosparam>
-  </node>
-  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher"/>
+  <param name="robot_description"
+         command="$(find xacro)/xacro $(arg robot_xacro) arm_yaml:=$(arg arm_yaml) cam_w:=$(arg cam_w) cam_h:=$(arg cam_h) cam_rate:=$(arg cam_rate)"/>
+  <!-- base_link sits at wheel-axle height (0.045 m), so spawn slightly above that -->
+  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" output="screen"
+        args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -z 0.06 -Y $(arg yaw)"/>
 
-  <!-- ═══ Arm ros_control controllers ═══════════════════════════════════════
-       Load the arm_controllers.yaml into /arm namespace, then spawn the three
-       controllers.  The gazebo_ros_control plugin (in limo_arm.gazebo) already
-       uses robotNamespace /arm so all topics are /arm/... -->
-  <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" ns="/arm" command="load"/>
-  <node name="arm_controller_spawner"
-        pkg="controller_manager" type="spawner"
-        args="--namespace=/arm
-              joint_state_controller
-              arm_traj_controller
-              gripper_controller"
-        output="screen"/>
+  <!-- arm + gripper controllers (gazebo_ros_control plugin lives in the URDF, namespace /arm_ctrl) -->
+  <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load" ns="/arm_ctrl"/>
+  <node name="arm_controller_spawner" pkg="controller_manager" type="spawner" ns="/arm_ctrl" output="screen"
+        args="--timeout 120 joint_state_controller
+              joint1_position_controller joint2_position_controller joint3_position_controller
+              joint4_position_controller joint5_position_controller joint6_position_controller
+              finger_left_position_controller finger_right_position_controller"/>
+
+  <!-- merge: arm/finger states from the controllers, zeros for the (unsensed) wheels -->
+  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
+    <rosparam param="source_list">["/arm_ctrl/joint_states"]</rosparam>
+    <param name="rate" value="30"/>
+  </node>
+  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
+    <param name="publish_frequency" value="30"/>
+  </node>
 </launch>

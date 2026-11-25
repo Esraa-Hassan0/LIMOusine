@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!-- Arm-only demo: arena + LIMO Cobot, no SLAM / navigation / mission.
+     The robot starts 0.4 m from the wall with one red cube 0.25 m in front of it; arm_demo.py then
+     runs pick -> dock to wall -> transfer and prints whether the cube ended on the other side.
+
+       roslaunch limo_cup arm_test.launch
+-->
+<launch>
+  <arg name="gui" default="true"/>
+  <arg name="cam_w" default="320"/>
+  <arg name="cam_h" default="240"/>
+  <arg name="cam_rate" default="5"/>
+  <include file="$(find limo_cup)/launch/sim.launch">
+    <arg name="x" value="0.0"/>
+    <arg name="y" value="-0.40"/>
+    <arg name="yaw" value="0.0"/>
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="cam_w" value="$(arg cam_w)"/>
+    <arg name="cam_h" value="$(arg cam_h)"/>
+    <arg name="cam_rate" value="$(arg cam_rate)"/>
+  </include>
+  <!-- no SLAM here: odom is Gazebo's ground-truth pose, so map == odom == world -->
+  <node pkg="tf2_ros" type="static_transform_publisher" name="map_to_odom" args="0 0 0 0 0 0 map odom"/>
+  <node pkg="limo_cup" type="sim_cube_oracle.py" name="sim_cube_oracle" output="screen">
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
+  <node pkg="limo_cup" type="arm_controller.py" name="arm_controller" output="screen">
+    <param name="backend" value="sim"/>
+    <param name="arm_config" value="$(find limo_cup)/config/arm.yaml"/>
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
+  <node pkg="limo_cup" type="arm_demo.py" name="arm_demo" output="screen"/>
+</launch>

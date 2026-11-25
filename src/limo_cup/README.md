@@ -5,8 +5,11 @@ moves them over the central wall. Score = cube points left on **our** side (red 
 green 2, yellow 1), so lower is better. Penalties: +7 hitting the other robot's arm, +3 per
 obstacle hit. The robot must never cross the wall; cubes may appear during a run.
 
-Status: the full loop (explore, detect, select, drive, "pick", drive to the wall, "transfer")
-runs in simulation. **The arm is still a stub**, so cubes are not physically lifted yet.
+Status: the full loop (explore, detect, select, drive, pick, drive to the wall, transfer) runs in
+simulation with a **LIMO Pro + myCobot 280 + parallel gripper** model (`urdf/limo_cobot.xacro`,
+all dimensions in `config/arm.yaml`). The simulated arm lifts cubes over the wall; a Gazebo-only
+grasp assist holds the cube once the fingers close. The real-arm backend (pymycobot) is written
+but **untested**, and the arm dimensions marked ASSUMED in `config/arm.yaml` must be measured.
 
 ---
 
@@ -18,7 +21,10 @@ Tested set-up: ROS 1 Noetic in Docker (`ros:noetic`, `--net=host`, X11), workspa
 # dependencies (inside the container)
 apt update && apt install -y ros-noetic-desktop-full ros-noetic-gmapping ros-noetic-navigation \
   ros-noetic-gazebo-ros-pkgs ros-noetic-cv-bridge ros-noetic-tf2-geometry-msgs \
-  ros-noetic-joint-state-publisher python3-yaml python3-numpy
+  ros-noetic-joint-state-publisher ros-noetic-robot-state-publisher ros-noetic-xacro \
+  ros-noetic-ros-control ros-noetic-ros-controllers ros-noetic-gazebo-ros-control \
+  python3-yaml python3-numpy
+# limo_description is NOT needed any more: the robot model is urdf/limo_cobot.xacro
 
 # build (the AgileX package limo_ros must be in the same src/ folder)
 cd ~/LIMOusine && catkin_make && source devel/setup.bash
@@ -29,6 +35,8 @@ export LIBGL_ALWAYS_SOFTWARE=1
 
 # run everything
 roslaunch limo_cup full.launch
+# arm only (no SLAM / mission): one cube in front of the robot, pick -> dock at the wall -> transfer
+roslaunch limo_cup arm_test.launch
 # or, in separate terminals, in this order:
 roslaunch limo_cup sim.launch
 roslaunch limo_cup navigation.launch
@@ -171,7 +179,9 @@ In words:
 | `cube_selector.py` | library | cube score and choice, wall transfer pose | `python3 scripts/cube_selector.py` |
 | `nav_utils.py` | library | stall decision, angle wrap, free-circle test, robot-frame maths | `python3 scripts/nav_utils.py` |
 | `costmap_probe.py` | tool + library | ASCII picture of the local costmap in the robot frame (used by the stall report) | run as a node |
-| `arm_controller.py` | node | **stub** services `pick`, `transfer`, `stow` (always succeed) | - |
+| `arm_controller.py` | node | services `pick`, `transfer`, `stow`, `open`, `close`: fine-aligns to the cube, grasps, carries it over the wall, verifies the drop; backends `sim` and `mycobot` | `python3 test/test_arm_logic.py` |
+| `arm_kinematics.py` | library | FK/IK of the arm, pick and transfer path planning | `python3 scripts/arm_kinematics.py` |
+| `arm_demo.py` | tool | drives one pick + transfer for `arm_test.launch` | - |
 | `mission_fsm.py` | node | the state machine above; imports the libraries | - |
 
 Import chain: `mission_fsm.py` → `cube_selector`, `frontier`, `map_obstacles` (→ `frontier`),
@@ -219,7 +229,8 @@ assume (see section 6).
   free-space snap and a blacklist of visited ones) becomes the next goal.
 - **Cube selection:** score from colour value, distance, clearance from obstacles and number of
   failures; only cubes on our side are considered.
-- **Arm:** pick at `cube_standoff`, transfer at `wall_standoff` facing the wall (stub for now).
+- **Arm:** navigation stops at `cube_standoff` / `wall_standoff`; `arm_controller` then fine-aligns
+  (cube 0.22 m from the shoulder, base 0.22 m from the wall line) before grasping or transferring.
 
 ---
 
@@ -237,7 +248,8 @@ assume (see section 6).
 | Cube detector | detects cubes in simulation; colour limits not tuned | perception |
 | Cube selection | working | planning |
 | Mission FSM | full cycle runs twice in simulation | integration |
-| **Arm controller** | **stub** | manipulation |
+| **Arm controller** | works in simulation (offline-tested); real arm backend untested | manipulation |
+| LIMO Cobot simulation model | written, validated offline only (not yet run in Gazebo) | manipulation |
 | Avoiding the other robot's arm | TODO | planning |
 | Final system design document | TODO | everyone |
 
