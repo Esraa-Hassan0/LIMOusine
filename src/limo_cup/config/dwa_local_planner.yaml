@@ -1,13 +1,26 @@
 max_vel_x: 0.25
-min_vel_x: -0.05
+# No reversing: DWA preferred backing along the plan over turning around, and blindly
+# reversed the robot into a pocket between a pillar and the wall (seen with
+# scripts/costmap_probe.py). The robot must turn to face where it is going.
+min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
 max_vel_trans: 0.25
-min_vel_trans: 0.05
+# Minimum speeds MUST be 0 here. DWA only samples speeds within acc_lim * sim_period of
+# the current speed (0.5 * 0.05 = 0.025 m/s, 1.5 * 0.05 = 0.075 rad/s from rest). With
+# minimums of 0.05 m/s / 0.2 rad/s no sample from standstill qualifies, so DWA discards
+# every trajectory ("failed to produce path"), and only odometry noise could ever
+# start the robot moving (backwards, at exactly the minimum).
+min_vel_trans: 0.0
 max_vel_theta: 0.8
-min_vel_theta: 0.2
-acc_lim_x: 0.5
-acc_lim_theta: 1.5
+min_vel_theta: 0.0
+# DWA only commands speeds within acc_lim * (1/controller_frequency = 0.05 s) of the MEASURED
+# speed. 0.5 m/s^2 -> +0.025 m/s per cycle: the simulated drive ignores commands that small, the
+# measured speed stays ~0 (seen: ACTUAL speed 0.004 m/s while cmd_vel <= 0.03), and the robot
+# can never start. 2.5 / 6.0 allow +0.125 m/s and +0.3 rad/s per cycle. Lower these on the
+# real robot if it jerks.
+acc_lim_x: 2.5
+acc_lim_theta: 6.0
 # Tight tolerances make DWA dither near the goal. Precision approaches to cubes
 # are done by the arm alignment step, not by the base planner.
 xy_goal_tolerance: 0.12
@@ -17,3 +30,8 @@ sim_time: 2.0
 path_distance_bias: 32.0
 goal_distance_bias: 20.0
 occdist_scale: 0.05
+
+# Debug visualisation (RViz PointCloud2): the trajectories DWA samples, coloured by
+# cost, and the cost grid. Turn off once navigation is reliable (it costs CPU).
+publish_traj_pc: true
+publish_cost_grid_pc: true

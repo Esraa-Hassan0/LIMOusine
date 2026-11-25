@@ -1,8 +1,23 @@
 <?xml version="1.0"?>
 <!-- Perception + arm + mission logic. Run after sim.launch and navigation.launch,
-     or use full.launch to start everything. -->
+     or use full.launch to start everything.
+
+     cube_source:=camera  (default) the real pipeline: RGB-D cube_detector.py
+     cube_source:=oracle  SIMULATION ONLY: cube positions straight from Gazebo, to test
+                          selection / approach / wall transfer while the detector is unverified -->
 <launch>
-  <node pkg="limo_cup" type="cube_detector.py" name="cube_detector" output="screen"/>
+  <arg name="cube_source" default="camera"/>
+
+  <node pkg="limo_cup" type="cube_detector.py" name="cube_detector" output="screen"
+        if="$(eval arg('cube_source') == 'camera')"/>
+  <node pkg="limo_cup" type="sim_cube_oracle.py" name="sim_cube_oracle" output="screen"
+        if="$(eval arg('cube_source') == 'oracle')">
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
+
+  <!-- Dynamic cube map update: non-target cubes become costmap obstacles. -->
+  <node pkg="limo_cup" type="cube_layer.py" name="cube_layer" output="screen"/>
+
   <node pkg="limo_cup" type="arm_controller.py" name="arm_controller" output="screen"/>
   <node pkg="limo_cup" type="mission_fsm.py" name="mission_fsm" output="screen">
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>

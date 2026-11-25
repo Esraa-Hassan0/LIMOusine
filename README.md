@@ -1,189 +1,273 @@
-# LIMO Cup: Cube Clash — Team LIMOusine
+# LIMO Cup: Cube Clash (ROS 1 Noetic)
 
-ROS 1 Noetic workspace for LIMO Cup: an autonomous AgileX LIMO robot explores its
-half of a walled 4 m × 5 m arena, maps it with SLAM, detects colored cubes,
-picks them up with an arm and lifts them over the low central wall into the
-opponent's half.
+An autonomous AgileX LIMO that maps a walled arena, avoids obstacles, finds coloured cubes and
+moves them over the central wall. Score = cube points left on **our** side (red 5, blue 3,
+green 2, yellow 1), so lower is better. Penalties: +7 hitting the other robot's arm, +3 per
+obstacle hit. The robot must never cross the wall; cubes may appear during a run.
 
-Each half is scored by the points of the cubes still inside it, so the goal is
-the **lowest** total left on our side. Cube values: red 5, blue 3, green 2,
-yellow 1. A transfer only counts if the cube is released and resting fully on
-the other side before time runs out. Collisions with obstacles cost 3 points and
-hitting the other robot's arm costs 7 points.
+Status: the full loop (explore, detect, select, drive, "pick", drive to the wall, "transfer")
+runs in simulation. **The arm is still a stub**, so cubes are not physically lifted yet.
 
-The full competition description is in
-[`docs/LIMO Cup - Initial System Design Document.pdf`](docs/LIMO%20Cup%20-%20Initial%20System%20Design%20Document.pdf).
+---
 
-## Repository layout
+## 1. Quick start
 
-```
-LIMOusine/                        <- catkin workspace root
-├── README.md                     <- this file: workspace setup and quick start
-├── docs/
-│   └── LIMO Cup - Initial System Design Document.pdf
-└── src/
-    ├── CMakeLists.txt            <- catkin toplevel.cmake
-    ├── limo_cup/                 <- OUR package (all competition logic)
-    │   ├── README.md             <- package details, nodes, topics, tuning
-    │   ├── launch/               <- sim, navigation, mission, full
-    │   ├── config/               <- arena, costmaps, DWA
-    │   ├── worlds/arena.world    <- generated from config/arena.yaml
-    │   └── scripts/              <- perception, FSM, planner helpers
-    └── limo_ros/                 <- AgileX LIMO driver/description (vendored)
-```
-
-Only `limo_cup` is our code. `limo_ros` is the upstream AgileX stack, kept in
-the workspace so the same checkout works on the simulator and the real robot
-(it contains one local patch: a `robot_namespace` xacro argument).
-
-## Requirements
-
-- Ubuntu 20.04 with ROS Noetic (`ros-noetic-desktop-full`)
-- Python 3 with `numpy`, `opencv`, `yaml` (installed with ROS + `python3-yaml`)
-- For simulation: Gazebo from `desktop-full`
+Tested set-up: ROS 1 Noetic in Docker (`ros:noetic`, `--net=host`, X11), workspace `~/LIMOusine`.
 
 ```bash
-sudo apt update
-sudo apt install ros-noetic-desktop-full ros-noetic-gmapping \
-  ros-noetic-navigation ros-noetic-gazebo-ros-pkgs \
-  ros-noetic-cv-bridge ros-noetic-tf2-geometry-msgs \
-  ros-noetic-joint-state-publisher python3-yaml
-```
+# dependencies (inside the container)
+apt update && apt install -y ros-noetic-desktop-full ros-noetic-gmapping ros-noetic-navigation \
+  ros-noetic-gazebo-ros-pkgs ros-noetic-cv-bridge ros-noetic-tf2-geometry-msgs \
+  ros-noetic-joint-state-publisher python3-yaml python3-numpy
 
-No extra clone is needed: `limo_description`, `limo_base` and `limo_bringup`
-are already in `src/limo_ros`.
+xhost +local:docker
 
-## Build
+# build (the AgileX package limo_ros must be in the same src/ folder)
+cd ~/LIMOusine && catkin_make && source devel/setup.bash
+chmod +x src/limo_cup/scripts/*.py          # needed after extracting a tarball
 
-The repository root **is** the catkin workspace:
+# RViz / Gazebo in Docker without a GPU
+export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+export LIBGL_ALWAYS_SOFTWARE=1
 
-```bash
-cd ~/LIMOusine
-catkin_make
-source devel/setup.bash
-```
-
-Add the source line to `~/.bashrc` if you do not want to repeat it:
-
-```bash
-echo "source ~/LIMOusine/devel/setup.bash" >> ~/.bashrc
-```
-
-Rebuild only our package while iterating on launch/config files (Python scripts
-and launch files do not need a rebuild at all):
-
-```bash
-catkin_make --pkg limo_cup
-```
-
-If `catkin_make` fails with permission errors, `build/` or `devel/` was created
-by another user:
-
-```bash
-sudo rm -rf build devel
-catkin_make
-```
-
-## Run
-
-Everything (simulation + SLAM/navigation + mission):
-
-```bash
+# run everything
 roslaunch limo_cup full.launch
+# or, in separate terminals, in this order:
+roslaunch limo_cup sim.launch
+roslaunch limo_cup navigation.launch
+roslaunch limo_cup mission.launch                       # real camera detector
+roslaunch limo_cup mission.launch cube_source:=oracle   # SIMULATION ONLY: cubes from Gazebo truth
 ```
 
-Start the pieces in separate terminals (easier to debug):
+Launch arguments:
 
-| Terminal | Command | Starts |
-|---|---|---|
-| 1 | `roslaunch limo_cup sim.launch` | Gazebo arena + LIMO |
-| 2 | `roslaunch limo_cup navigation.launch` | gmapping SLAM + move_base |
-| 3 | `roslaunch limo_cup mission.launch` | cube detector, arm stub, mission FSM |
+| Launch file | Argument | Default | Meaning |
+|---|---|---|---|
+| `navigation.launch` | `scan_topic` | `/limo/scan` | lidar topic for gmapping and the costmaps |
+| `navigation.launch` | `fuse` | `true` | start `odom_fusion.py` |
+| `navigation.launch` | `imu_topic` | empty = auto-find | IMU topic (this robot: `/limo/imu`) |
+| `navigation.launch` | `odom_topic` | `/odom` | wheel odometry topic (**unverified**, check `rostopic list`) |
+| `navigation.launch` | `fuse_tf` | `false` | also publish the fused pose as TF (see section 6) |
+| `mission.launch` | `cube_source` | `camera` | `camera` = `cube_detector.py`, `oracle` = `sim_cube_oracle.py` |
 
-Simulation without the Gazebo GUI (useful on a laptop/CI):
+Change the arena: edit `config/arena.yaml`, then `python3 scripts/gen_world.py` (rewrites `worlds/arena.world`).
 
-```bash
-roslaunch limo_cup sim.launch gui:=false
+---
+
+## 2. Flow of the files (read this first)
+
+### 2.1 Which launch file starts what
+
+```
+full.launch
+ ├─ sim.launch ............ worlds/arena.world (Gazebo) + LIMO robot (xacro from limo_ros)
+ │                           + joint_state_publisher + robot_state_publisher, spawn at (0, -0.8)
+ ├─ navigation.launch ..... slam_gmapping            (gmapping, package)
+ │                          odom_fusion.py            (if fuse:=true)
+ │                          virtual_wall.py           (reads config/arena.yaml)
+ │                          move_base                 (reads costmap_common/global/local.yaml,
+ │                                                     dwa_local_planner.yaml)
+ └─ mission.launch ........ cube_detector.py  OR  sim_cube_oracle.py   (cube_source)
+                            cube_layer.py
+                            arm_controller.py
+                            mission_fsm.py            (reads config/arena.yaml)
 ```
 
-Move the spawn pose:
+### 2.2 Which node talks to which (topics and services)
 
-```bash
-roslaunch limo_cup sim.launch x:=0.0 y:=-0.8 yaw:=0.0
+```
+ Gazebo / LIMO
+   │  /limo/scan (LaserScan)  ───────────────► slam_gmapping ──► /map ───────────────┐
+   │  /odom + TF odom→base_link ─────────────► slam_gmapping (+ TF map→odom)          │
+   │  /limo/imu ──┐                                                                   │
+   │  /odom ──────┴──► odom_fusion.py ──► /limo_cup/odom_fused (optional TF)          │
+   │                                                                                  │
+   │  /limo/color/image_raw  ┐                                                        │
+   │  /limo/depth/image_raw  ├──► cube_detector.py ──► /limo_cup/cubes (JSON String) ─┤
+   │  /limo/color/camera_info┘     (sim_cube_oracle.py publishes the same topic       │
+   │                                from Gazebo ground truth instead)                 │
+   │                                                                                  ▼
+   │   virtual_wall.py ──► /limo_cup/virtual_wall ──┐                          mission_fsm.py
+   │   cube_layer.py   ──► /limo_cup/cube_obstacles ┤                            │  │  │
+   │        ▲  (/limo_cup/cubes, /limo_cup/target_cube)                           │  │  │
+   │        └────────────────────────────────────────── /limo_cup/target_cube ◄───┘  │  │
+   │   /limo/scan ──────────────────────────────────┤                               │  │
+   │                                                 ▼                               │  │
+   │                                  move_base costmaps (global + local)            │  │
+   │                                                 │                               │  │
+   │                                  navfn + DWA ◄──┴── goals (action) ◄────────────┘  │
+   │                                      │                                             │
+   └──────────────── /cmd_vel ◄───────────┘          /limo_cup/arm/{pick,transfer,stow} │
+                                                      (std_srvs/Trigger) ───► arm_controller.py ◄┘
 ```
 
-Inspect what is running:
+In words:
+1. **Sensing → map.** The lidar feeds gmapping, which publishes `/map` and the `map→odom` TF.
+2. **Cube list.** `cube_detector.py` (or the oracle in simulation) publishes every known cube,
+   in the `map` frame, on `/limo_cup/cubes`.
+3. **Costmaps.** move_base builds its costmaps from three marking sources: the lidar,
+   `virtual_wall.py` (the 10 cm wall is below the lidar plane, so it is injected as points) and
+   `cube_layer.py` (every cube except the current target).
+4. **Decisions.** `mission_fsm.py` reads `/map`, `/limo_cup/cubes` and the costmaps, picks the
+   next job, sends goals to move_base and calls the arm services. It publishes its chosen cube
+   on `/limo_cup/target_cube`, which `cube_layer.py` uses to keep the target free.
+5. **Motion.** move_base (navfn global planner + DWA local planner) publishes `/cmd_vel`.
 
-```bash
-rostopic list
-rostopic echo /limo_cup/cubes
-rostopic echo /limo_cup/virtual_wall --noarr
-rosrun rviz rviz          # add Map, LaserScan, PointCloud2, TF displays
-rostopic pub -1 /cmd_vel geometry_msgs/Twist '{linear: {x: 0.1}}'   # nudge test
+### 2.3 Mission state machine (`scripts/mission_fsm.py`)
+
+```
+            ┌──────────────────────────────────────────────────────────────┐
+            ▼                                                              │
+ SELECT ──cube known?──yes──► GOTO_CUBE ─► PICK ─► GOTO_WALL ─► TRANSFER ──┤
+   │                             │ fail       │ fail   │ fail      │ fail   │
+   no                            └────────────┴────────┴───────────┴──► RECOVER ─┘
+   ▼                                          (penalise cube, stow arm)
+ EXPLORE ─► frontier goal (own side only) ─► back to SELECT
+   │  a cube appears while driving: stop and go to SELECT
+   └─ nothing left: idle, watch for new cubes, look again every 60 s
 ```
 
-Stop with `Ctrl-C` in each terminal (or `pkill -f roslaunch` if Gazebo hangs).
+- `SELECT` scores each cube on our side by value, distance, obstacle clearance (**obstacles come
+  from the live SLAM map**, falling back to `arena.yaml` until a map exists) and past failures.
+- `GOTO_*` goals use a stall watchdog: no progress for 8 s clears the costmaps once, then aborts.
+- After a successful `TRANSFER` the cube is never selected again.
+- The node never exits on a navigation failure; it clears its state and retries after 10 s.
 
-## Change the arena
+### 2.4 Every file and what it does
 
-The world is generated, not hand-edited:
+**Launch files** (`launch/`)
 
-1. Edit `src/limo_cup/config/arena.yaml` (dimensions, cube positions/colors,
-   obstacles, spawn pose, standoffs).
-2. Regenerate the Gazebo world:
-
-   ```bash
-   python3 src/limo_cup/scripts/gen_world.py
-   ```
-
-   Or with explicit paths:
-
-   ```bash
-   python3 src/limo_cup/scripts/gen_world.py \
-     src/limo_cup/config/arena.yaml src/limo_cup/worlds/arena.world
-   ```
-
-3. Relaunch `sim.launch` (and restart `mission.launch`, which reads the same
-   YAML at startup).
-
-## Test the logic without ROS/Gazebo
-
-The planner helpers are plain Python with no ROS imports:
-
-```bash
-python3 src/limo_cup/scripts/cube_selector.py   # -> "selector ok -> r"
-python3 src/limo_cup/scripts/frontier.py        # -> "frontier ok -> first goal (...)"
-```
-
-These self-tests assert target selection, own-side filtering, frontier
-detection and blacklisting, so run them after changing either module.
-
-## Documentation
-
-- [`src/limo_cup/README.md`](src/limo_cup/README.md) — package internals:
-  nodes, topics, services, mission states, config keys, tuning and limitations.
-- [`docs/`](docs/) — competition rules and initial system design (PDF).
-- [`src/limo_ros/README.md`](src/limo_ros/README.md) — upstream AgileX LIMO
-  driver and robot model.
-
-## Current status (short version)
-
-The full pipeline launches and the pure-Python planning logic is tested, but it
-has not yet been validated end-to-end in Gazebo. Known gaps: the arm controller
-is a stub, the cube detector topic names must be pointed at the LIMO camera,
-and costmap/DWA parameters need tuning. See the limitations table and
-assumptions in
-[`src/limo_cup/README.md`](src/limo_cup/README.md#known-limitations--todo).
-
-## Troubleshooting
-
-| Symptom | Fix |
+| File | Role |
 |---|---|
-| `[launch] is not a launch file name` / package not found | `source devel/setup.bash` in that terminal |
-| `[ERROR] [gazebo]: ... libgazebo_ros_skid_steer_drive.so` | `ros-noetic-gazebo-ros-pkgs` missing, or `src/limo_ros` not built |
-| Gazebo opens with an empty world | `arena.world` not found — check `rospack find limo_cup` and regenerate the world |
-| No `/scan` data | Lidar topic is `/limo/scan`; check `rostopic hz /limo/scan`, and pass `scan_topic:=...` if different |
-| No cubes detected | Camera topics in the sim are `/limo/color/image_raw`, `/limo/depth/image_raw`, `/limo/color/camera_info`; see the detector note in the package README |
-| `move_base` never gets a path / robot stuck at start | Check TF (`rosrun tf view_frames`), the map in RViz, and that gmapping has had a few seconds of `/scan` |
-| Robot drives through the central wall | `virtual_wall` must be running; verify `/limo_cup/virtual_wall` is published and configured in `costmap_common.yaml` |
-| `build/` owned by root | `sudo rm -rf build devel && catkin_make` |
+| `full.launch` | includes the three launch files below |
+| `sim.launch` | Gazebo arena, LIMO model, robot/joint state publishers |
+| `navigation.launch` | gmapping, odom fusion, virtual wall, move_base |
+| `mission.launch` | cube source, cube layer, arm controller, mission FSM |
+
+**Config** (`config/`)
+
+| File | Used by | Content |
+|---|---|---|
+| `arena.yaml` | `gen_world.py`, `virtual_wall.py`, `sim_cube_oracle.py`, `mission_fsm.py` | arena size, wall, cubes, obstacles, spawn, standoffs, retry count, goal cost limit |
+| `costmap_common.yaml` | move_base (both costmaps) | footprint, ranges, inflation, observation sources (`laser_scan`, `virtual_wall`, `cube_layer`) |
+| `costmap_global.yaml`, `costmap_local.yaml` | move_base | frames, sizes, update rates |
+| `dwa_local_planner.yaml` | move_base | velocity and acceleration limits, goal tolerances, scoring weights |
+
+**World** (`worlds/arena.world`): generated by `scripts/gen_world.py` from `arena.yaml`. Do not edit by hand.
+
+**Scripts** (`scripts/`), in the order data flows through them
+
+| File | Type | Role | Offline self-test |
+|---|---|---|---|
+| `gen_world.py` | tool | writes `worlds/arena.world` from `arena.yaml` | - |
+| `odom_fusion.py` | node | wheel odometry + IMU gyro → `/limo_cup/odom_fused` (`YawFuser`) | `python3 scripts/odom_fusion.py --test` |
+| `virtual_wall.py` | node | publishes the wall as points on `/limo_cup/virtual_wall` | - |
+| `cube_detector.py` | node | RGB-D → HSV colour + depth + TF → `/limo_cup/cubes` | - |
+| `sim_cube_oracle.py` | node (sim only) | same topic from Gazebo ground truth, cubes within 3 m | - |
+| `cube_layer.py` | node | non-target cubes → `/limo_cup/cube_obstacles` | `python3 scripts/cube_layer.py --test` |
+| `map_obstacles.py` | library | occupied cells of `/map` → obstacle circles | `python3 scripts/map_obstacles.py` |
+| `frontier.py` | library | frontier cells, clustering, choosing a frontier, snapping a goal to a free cell | `python3 scripts/frontier.py` |
+| `cube_selector.py` | library | cube score and choice, wall transfer pose | `python3 scripts/cube_selector.py` |
+| `nav_utils.py` | library | stall decision, angle wrap, free-circle test, robot-frame maths | `python3 scripts/nav_utils.py` |
+| `costmap_probe.py` | tool + library | ASCII picture of the local costmap in the robot frame (used by the stall report) | run as a node |
+| `arm_controller.py` | node | **stub** services `pick`, `transfer`, `stow` (always succeed) | - |
+| `mission_fsm.py` | node | the state machine above; imports the libraries | - |
+
+Import chain: `mission_fsm.py` → `cube_selector`, `frontier`, `map_obstacles` (→ `frontier`),
+`nav_utils`, `costmap_probe`. The libraries need only `numpy`, so the self-tests run without ROS.
+
+**Package files:** `package.xml`, `CMakeLists.txt` (installs every script and the launch, worlds
+and config folders). A new script must be added to the `catkin_install_python` list and be
+executable (`chmod +x`), otherwise roslaunch reports "cannot locate node".
+
+---
+
+## 3. Key topics, services and frames
+
+| Name | Type | Producer → consumer |
+|---|---|---|
+| `/limo/scan` | `LaserScan` | robot → gmapping, costmaps |
+| `/limo/imu` | `Imu` | robot → `odom_fusion` |
+| `/limo/color/*`, `/limo/depth/*` | `Image`, `CameraInfo` | robot → `cube_detector` |
+| `/map` | `OccupancyGrid` | gmapping → `mission_fsm` |
+| `/limo_cup/cubes` | `String` (JSON list of `{id, color, x, y}` in `map`) | detector or oracle → `mission_fsm`, `cube_layer` |
+| `/limo_cup/target_cube` | `String` (cube id, empty = none) | `mission_fsm` → `cube_layer` |
+| `/limo_cup/virtual_wall`, `/limo_cup/cube_obstacles` | `PointCloud2` | `virtual_wall`, `cube_layer` → costmaps |
+| `/limo_cup/odom_fused` | `Odometry` | `odom_fusion` → (optional TF) |
+| `/limo_cup/arm/{pick,transfer,stow}` | `std_srvs/Trigger` | `mission_fsm` → `arm_controller` |
+| `/move_base` | action | `mission_fsm` → move_base |
+| `/cmd_vel` | `Twist` | move_base (and `mission_fsm` for in-place turns) → robot |
+
+Frames: `map` (gmapping), `odom`, `base_link`, `laser_link`, `depth_link`. In simulation the
+`map` frame coincides with the Gazebo world frame, which `virtual_wall` and `map_obstacles`
+assume (see section 6).
+
+---
+
+## 4. System design (summary)
+
+- **SLAM / localisation:** gmapping (particle filter) on the lidar, bounded to ±5 m, updated every
+  0.2 m / 0.2 rad of motion. Odometry comes from the drive plugin; `odom_fusion.py` improves its
+  heading with the IMU gyro (bias learned while stationary, slow pull toward the wheel yaw while
+  driving straight).
+- **Dynamic map updates:** obstacles are re-extracted from every new `/map`; cubes are added to or
+  removed from the costmaps as the detector's list changes; the wall is a fixed virtual layer.
+- **Planner:** navfn global + DWA local. Rotation in place is done by the FSM when the goal is more
+  than 60° off heading (DWA dithers on goals behind the robot with reversing disabled).
+- **Exploration:** frontier cells on our side only, clustered; the nearest reachable one (with a
+  free-space snap and a blacklist of visited ones) becomes the next goal.
+- **Cube selection:** score from colour value, distance, clearance from obstacles and number of
+  failures; only cubes on our side are considered.
+- **Arm:** pick at `cube_standoff`, transfer at `wall_standoff` facing the wall (stub for now).
+
+---
+
+## 5. Status
+
+| Piece | Status | Owner (suggested) |
+|---|---|---|
+| Arena world generator, configs, launch files | working in Gazebo | integration |
+| gmapping + move_base | working; occasional stalls close to obstacles | SLAM / planning |
+| Virtual wall | working (needs map-origin offset on the real robot) | planning |
+| Frontier exploration | working, own side only | SLAM |
+| Obstacles from the live SLAM map | working in simulation | SLAM |
+| Cubes as costmap obstacles | written; needs `chmod +x`, then verify in simulation | SLAM |
+| Wheel odom + IMU fusion | written, offline-tested; not yet in the TF chain | SLAM |
+| Cube detector | detects cubes in simulation; colour limits not tuned | perception |
+| Cube selection | working | planning |
+| Mission FSM | full cycle runs twice in simulation | integration |
+| **Arm controller** | **stub** | manipulation |
+| Avoiding the other robot's arm | TODO | planning |
+| Final system design document | TODO | everyone |
+
+---
+
+## 6. Assumptions and known issues
+
+- **Arena size is a guess** (4 m × 5 m, `config/arena.yaml`). Replace with the real dimensions,
+  then re-run `gen_world.py`. Cube size (4 cm) and obstacle sizes are guesses too.
+- **Map frame = arena frame.** True in simulation. On the real robot gmapping's origin is the
+  start pose: set `map_x`, `map_y`, `map_yaw` on `virtual_wall` and give `map_obstacles` the same
+  offset, or start the robot at a known pose.
+- **Odom fusion and TF.** Gazebo (or the robot driver) already publishes `odom→base_link`. Do not
+  use `fuse_tf:=true` unless that transform is switched off (`publishOdomTF` in the Gazebo drive
+  plugin, or the driver's TF option), or the two will fight and localisation will jump.
+- **Wall transfer distance** (`wall_standoff` 0.40 m) is chosen for navigation clearance, not
+  yet for the arm's reach. Confirm with the arm design.
+- **Close to obstacles.** The planner can pass within a few centimetres of the pillar and box. A
+  real touch costs 3 points. Wider margins (inflation settings) still need tuning.
+- `sim_cube_oracle.py` and the Gazebo ground truth in the stall report use `gazebo_msgs` and exist
+  only in simulation; do not rely on them on the real robot.
+- In Docker, files created by the container are owned by root. Run
+  `sudo chown -R $USER ~/LIMOusine/src/limo_cup` once if extracting a tarball fails.
+
+## 7. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `Cannot locate node of type [x.py]` | script not executable or not installed | `chmod +x scripts/*.py`, rebuild |
+| RViz or Gazebo segfault | no GPU in Docker | `export LIBGL_ALWAYS_SOFTWARE=1`, kill leftover `gz` processes |
+| `/scan` empty | lidar is `/limo/scan` | already the default; override `scan_topic` if different |
+| Robot does not move | move_base not ready, or DWA rejecting all paths | read the `STALL REPORT` in the mission log |
+| `/limo_cup/cubes` empty | detector sees nothing | check topics with `rostopic list`; use `cube_source:=oracle` to separate perception problems from navigation problems |
+| Old behaviour after copying a new tarball | stale `devel/` or old files | re-extract, `catkin_make`, `source devel/setup.bash` |

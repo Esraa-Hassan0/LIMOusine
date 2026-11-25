@@ -5,6 +5,7 @@
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
 
   <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="screen">
+    <!-- costmap_common.yaml subscribes to /scan; point it at the real lidar topic -->
     <remap from="scan" to="$(arg scan_topic)"/>
     <param name="base_frame" value="base_link"/>
     <param name="odom_frame" value="odom"/>
@@ -28,7 +29,21 @@
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
     <param name="map_x" value="0.0"/>
     <param name="map_y" value="0.0"/>
-    <param name="map_yaw" value="0.0"/>
+    <param name="map_yaw" value="0.0"/> 
+  </node>
+
+  <!-- Wheel odometry + IMU heading fusion -> /limo_cup/odom_fused. imu_topic empty = auto-discover. fuse_tf:=true also publishes it as TF; only do that if nothing else publishes odom->base_link. -->
+  <arg name="fuse" default="true"/>
+  <arg name="imu_topic" default=""/>
+  <arg name="fuse_tf" default="false"/>
+  <arg name="odom_topic" default="/odom"/>
+  <!-- SIMULATION ONLY: truth_model:=limo logs the true yaw next to the fused and wheel yaw -->
+  <arg name="truth_model" default=""/>
+  <node pkg="limo_cup" type="odom_fusion.py" name="odom_fusion" output="screen" if="$(arg fuse)">
+    <param name="odom_topic" value="$(arg odom_topic)"/>
+    <param name="imu_topic" value="$(arg imu_topic)"/>
+    <param name="publish_tf" value="$(arg fuse_tf)"/>
+    <param name="truth_model" value="$(arg truth_model)"/>
   </node>
 
   <node pkg="move_base" type="move_base" name="move_base" output="screen">

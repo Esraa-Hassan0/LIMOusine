@@ -22,7 +22,7 @@ from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
-# HSV ranges (OpenCV: H 0-179). Tune against the simulator/real lighting.
+# HSV ranges (OpenCV: H 0-179). TODO Tune against the simulator/real lighting.
 HSV_RANGES = {
     "red": [((0, 120, 70), (8, 255, 255)), ((172, 120, 70), (179, 255, 255))],
     "yellow": [((20, 120, 100), (35, 255, 255))],
@@ -42,14 +42,14 @@ class CubeDetector:
         self.tracks = {}   # id -> dict(color, x, y, last_seen)
         self.next_id = 0
         self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
-        self.forget_after = rospy.get_param("~forget_after", 5.0)
+        self.forget_after = rospy.get_param("~forget_after", 30.0)
         self.map_frame = rospy.get_param("~map_frame", "map")
 
-        rospy.Subscriber(rospy.get_param("~info_topic", "/camera/color/camera_info"),
+        rospy.Subscriber(rospy.get_param("~info_topic", "/limo/color/camera_info"),
                          CameraInfo, self._info_cb, queue_size=1)
-        rospy.Subscriber(rospy.get_param("~depth_topic", "/camera/depth/image_raw"),
+        rospy.Subscriber(rospy.get_param("~depth_topic", "/limo/depth/image_raw"),
                          Image, self._depth_cb, queue_size=1)
-        rospy.Subscriber(rospy.get_param("~rgb_topic", "/camera/color/image_raw"),
+        rospy.Subscriber(rospy.get_param("~rgb_topic", "/limo/color/image_raw"),
                          Image, self._rgb_cb, queue_size=1)
         self.pub = rospy.Publisher("/limo_cup/cubes", String, queue_size=1, latch=True)
 
@@ -93,9 +93,15 @@ class CubeDetector:
                 p.pose.orientation.w = 1.0
                 try:
                     pm = self.tf.transform(p, self.map_frame, rospy.Duration(0.2))
-                except Exception as e:  # tf not ready yet
-                    rospy.logwarn_throttle(5, "tf failed: %s", e)
-                    continue
+                except Exception:
+                    # image stamp slightly newer than the latest tf: use the latest transform
+                    # (the robot moves little in one frame time)
+                    try:
+                        p.header.stamp = rospy.Time(0)
+                        pm = self.tf.transform(p, self.map_frame, rospy.Duration(0.2))
+                    except Exception as e:  # tf not ready yet
+                        rospy.logwarn_throttle(5, "tf failed: %s", e)
+                        continue
                 self._update_track(color, pm.pose.position.x, pm.pose.position.y, now)
 
         self.tracks = {k: t for k, t in self.tracks.items()

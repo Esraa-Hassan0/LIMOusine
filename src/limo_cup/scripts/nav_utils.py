@@ -1,0 +1,128 @@
+"""Small pure-Python navigation helpers (no ROS), so they can be unit-tested."""
+import math
+
+import numpy as np
+
+
+def stall_action(prev, cur, cleared, min_move=0.10, min_turn=0.35):
+    """Decide what to do about a goal that may be stalled.
+
+    prev, cur : (x, y, yaw) of the robot at the start / end of one check window.
+    cleared   : True if the costmaps were already cleared during this goal.
+
+    Returns "ok"    - the robot moved >= min_move m or turned >= min_turn rad: progress.
+            "clear" - no progress, first time: clear the costmaps (stale obstacle
+                      cells under the robot can make DWA reject every trajectory).
+            "abort" - no progress even after clearing: give up on the goal early.
+    Turning counts as progress because the robot must rotate toward the goal
+    before it can drive, which takes a few seconds with no translation.
+    """
+    moved = math.hypot(cur[0] - prev[0], cur[1] - prev[1])
+    d = cur[2] - prev[2]
+    turned = abs(math.atan2(math.sin(d), math.cos(d)))
+    if moved >= min_move or turned >= min_turn:
+        return "ok"
+    return "abort" if cleared else "clear"
+
+
+def wrap_angle(a):
+    """Wrap an angle to (-pi, pi]."""
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def clear_circle(cost, resolution, origin_xy, x, y, radius, thresh=99):
+    """True if no costmap cell with value >= thresh (inscribed/lethal) lies within `radius`
+    of (x, y): the robot can spin in place there. `cost` is a 2-D OccupancyGrid-valued array
+    (0..100, -1 unknown). A robot outside the map counts as NOT clear."""
+    ox, oy = origin_xy
+    h, w = cost.shape
+    c0, r0 = int((x - ox) / resolution), int((y - oy) / resolution)
+    n = int(math.ceil(radius / resolution))
+    r_lo, r_hi = max(0, r0 - n), min(h, r0 + n + 1)
+    c_lo, c_hi = max(0, c0 - n), min(w, c0 + n + 1)
+    if r_lo >= r_hi or c_lo >= c_hi:
+        return False
+    rr, cc = np.mgrid[r_lo:r_hi, c_lo:c_hi]
+    d2 = (ox + (cc + 0.5) * resolution - x) ** 2 + (oy + (rr + 0.5) * resolution - y) ** 2
+    blocked = (cost[r_lo:r_hi, c_lo:c_hi] >= thresh) & (d2 <= radius ** 2)
+    return not blocked.any()
+
+
+def nearest_blocked(cost, resolution, origin_xy, x, y, search=0.8, thresh=99):
+    """Distance (m) from (x, y) to the nearest cell with value >= thresh within `search`,
+    or None if there is none (or the point is outside the map)."""
+    ox, oy = origin_xy
+    h, w = cost.shape
+    c0, r0 = int((x - ox) / resolution), int((y - oy) / resolution)
+    n = int(math.ceil(search / resolution))
+    r_lo, r_hi = max(0, r0 - n), min(h, r0 + n + 1)
+    c_lo, c_hi = max(0, c0 - n), min(w, c0 + n + 1)
+    if r_lo >= r_hi or c_lo >= c_hi:
+        return None
+    rr, cc = np.mgrid[r_lo:r_hi, c_lo:c_hi]
+    d2 = (ox + (cc + 0.5) * resolution - x) ** 2 + (oy + (rr + 0.5) * resolution - y) ** 2
+    hit = (cost[r_lo:r_hi, c_lo:c_hi] >= thresh) & (d2 <= search ** 2)
+    return float(math.sqrt(d2[hit].min())) if hit.any() else None
+
+
+def to_robot_frame(pose, x, y):
+    """World point (x, y) -> (ahead, left) in metres relative to pose = (x, y, yaw)."""
+    px, py, yaw = pose
+    dx, dy = x - px, y - py
+    c, s = math.cos(yaw), math.sin(yaw)
+    return c * dx + s * dy, -s * dx + c * dy
+
+
+def nearest_in_robot_frame(pose, named_xy, k=3):
+    """The k closest of [(name, (x, y)), ...] as (distance, name, ahead, left)."""
+    rows = []
+    for name, (x, y) in named_xy:
+        a, l = to_robot_frame(pose, x, y)
+        rows.append((math.hypot(a, l), name, a, l))
+    rows.sort()
+    return rows[:k]
+
+
+if __name__ == "__main__":
+    here = (0.0, -0.8, 0.0)
+    assert stall_action(here, (0.0, -0.78, 0.02), cleared=False) == "clear"
+    assert stall_action(here, (0.0, -0.78, 0.02), cleared=True) == "abort"
+    assert stall_action(here, (0.3, -0.8, 0.0), cleared=True) == "ok"          # drove
+    assert stall_action(here, (0.0, -0.8, 1.0), cleared=True) == "ok"          # rotated
+    # yaw wrap-around: 3.1 -> -3.1 rad is a 0.08 rad turn, not 6.2
+    assert stall_action((0, 0, 3.1), (0, 0, -3.1), cleared=False) == "clear"
+    # yaw wrap-around: a real 1 rad turn across the +-pi seam counts as progress
+    assert stall_action((0, 0, 3.0), (0, 0, -2.28), cleared=True) == "ok"
+    print("stall_action ok")
+    # robot at origin facing north: a point 1 m north is 1 m ahead, a point 1 m west is 1 m left
+    a, l = to_robot_frame((0.0, 0.0, math.pi / 2), 0.0, 1.0)
+    assert abs(a - 1) < 1e-9 and abs(l) < 1e-9
+    a, l = to_robot_frame((0.0, 0.0, math.pi / 2), -1.0, 0.0)
+    assert abs(a) < 1e-9 and abs(l - 1) < 1e-9
+    a, l = to_robot_frame((1.0, 1.0, 0.0), 2.0, 0.5)   # facing east: ahead 1, right 0.5 => left -0.5
+    assert abs(a - 1) < 1e-9 and abs(l + 0.5) < 1e-9
+    rows = nearest_in_robot_frame((0, 0, 0.0), [("far", (5, 0)), ("near", (0.2, 0.1)), ("mid", (1, 1))], k=2)
+    assert [r[1] for r in rows] == ["near", "mid"], rows
+    print("robot-frame helpers ok")
+    assert abs(wrap_angle(3 * math.pi / 2) + math.pi / 2) < 1e-9 and abs(wrap_angle(0.3) - 0.3) < 1e-12
+    c = np.zeros((40, 40), dtype=np.int16)               # 4 m x 4 m, 0.1 m cells, origin (0, 0)
+    assert clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.24)  # empty
+    c[20, 25] = 100                                       # lethal cell centred ~(2.55, 2.05): 0.5 m away
+    assert clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.24)
+    c[20, 22] = 99                                        # inscribed cell centred (2.25, 2.05): 0.26 m away
+    assert clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.24)   # just outside the circle
+    assert not clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.30)   # inside a bigger circle
+    c[20, 21] = 98                                        # high but NOT inscribed: allowed
+    assert clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.24)
+    c[20, 21] = 99
+    assert not clear_circle(c, 0.1, (0, 0), 2.0, 2.0, 0.24)   # cell centred (2.15, 2.05): 0.16 m away
+    assert not clear_circle(c, 0.1, (0, 0), 9.0, 9.0, 0.24)   # robot outside the map: not clear
+    print("clear_circle ok")
+    c2 = np.zeros((40, 40), dtype=np.int16)
+    assert nearest_blocked(c2, 0.1, (0, 0), 2.0, 2.0) is None
+    c2[20, 25] = 100                                      # cell centre (2.55, 2.05)
+    d = nearest_blocked(c2, 0.1, (0, 0), 2.0, 2.0)
+    assert abs(d - math.hypot(0.55, 0.05)) < 1e-9, d
+    assert nearest_blocked(c2, 0.1, (0, 0), 2.0, 2.0, search=0.3) is None   # beyond the search range
+    assert nearest_blocked(c2, 0.1, (0, 0), 9.0, 9.0) is None               # outside the map
+    print("nearest_blocked ok")
