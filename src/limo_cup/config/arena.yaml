@@ -1,5 +1,5 @@
-# Arena geometry (meters). ASSUMED values - replace with the real arena
-# dimensions from the instructors, then re-run scripts/gen_world.py.
+# Arena geometry (meters). ASSUMED values - TODO - replace with the real arena
+# dimensions then re-run scripts/gen_world.py.
 arena:
   half_width_x: 2.0      # arena spans x in [-2, 2]
   depth_per_side: 2.5    # each area spans |y| in [0, 2.5]

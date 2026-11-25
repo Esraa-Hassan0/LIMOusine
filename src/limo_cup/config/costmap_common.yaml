@@ -1,5 +1,5 @@
 # Conservative footprint: obstacle hits cost 3 pts each, so keep generous margins.
-# LIMO is roughly 0.32 x 0.22 m - verify against your robot.
+# LIMO is roughly 0.32 x 0.22 m - verify TODO.
 footprint: [[-0.16, -0.12], [-0.16, 0.12], [0.16, 0.12], [0.16, -0.12]]
 obstacle_range: 3.0
 raytrace_range: 3.5

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Arm/gripper interface (STUB - to be implemented by the manipulation owner).
+"""Arm/gripper interface (STUB - to be implemented TODO).
 
 Exposes the services the mission FSM relies on:
   /limo_cup/arm/pick      (std_srvs/Trigger)  grasp the cube in front of the robot
