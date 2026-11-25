@@ -1,11 +1,13 @@
 # Conservative footprint: obstacle hits cost 3 pts each, so keep generous margins.
-# LIMO is roughly 0.32 x 0.22 m - verify TODO.
+# LIMO is roughly 0.32 x 0.22 m - verify against your robot.
 footprint: [[-0.16, -0.12], [-0.16, 0.12], [0.16, 0.12], [0.16, -0.12]]
 obstacle_range: 3.0
 raytrace_range: 3.5
 inflation_radius: 0.35
 cost_scaling_factor: 6.0
-observation_sources: laser_scan virtual_wall
+observation_sources: laser_scan virtual_wall cube_layer
 laser_scan: {sensor_frame: laser_link, data_type: LaserScan, topic: /scan, marking: true, clearing: true}
 # The real wall is below lidar height; virtual_wall.py publishes it as obstacle points.
 virtual_wall: {sensor_frame: map, data_type: PointCloud2, topic: /limo_cup/virtual_wall, marking: true, clearing: false, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
+# Detected cubes other than the current target (below lidar height; see cube_layer.py).
+cube_layer: {sensor_frame: map, data_type: PointCloud2, topic: /limo_cup/cube_obstacles, marking: true, clearing: false, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
