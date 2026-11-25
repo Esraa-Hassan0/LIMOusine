@@ -13,6 +13,9 @@ catkin_install_python(PROGRAMS
   scripts/cube_detector.py
   scripts/cube_selector.py
   scripts/frontier.py
+  scripts/nav_utils.py
+  scripts/sim_cube_oracle.py
+  scripts/costmap_probe.py
   scripts/virtual_wall.py
   scripts/arm_controller.py
   scripts/mission_fsm.py
