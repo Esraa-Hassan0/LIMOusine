@@ -247,9 +247,12 @@
     </inertial>
   </link>
   <joint name="gripper_base_joint" type="fixed">
-    <parent link="arm_link6"/>
+    <!-- Mount the gripper at arm_link4's distal (+x) end.  This is the
+         visible tip of the blue final arm section, rather than mid-wrist. -->
+    <parent link="arm_link4"/>
     <child  link="gripper_base"/>
-    <origin xyz="0 0 0.049" rpy="0 0 0"/>
+    <!-- Rotate local +z (jaw length) onto the arm's +x tool direction. -->
+    <origin xyz="0.096 0 0" rpy="0 1.5708 0"/>
   </joint>
 
   <link name="gripper_left_finger">
