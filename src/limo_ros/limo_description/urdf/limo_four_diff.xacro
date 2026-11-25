@@ -1,10 +1,21 @@
 <?xml version="1.0"?>
-
+<!--
+  LIMO Pro + myCobot 280 Pi Cobot configuration.
+  The arm is mounted on the LIMO chassis top plate, 60 mm above base_link
+  and shifted 30 mm toward the front so the gripper can reach the ground.
+-->
 <robot name="limo_four_diff" xmlns:xacro="http://ros.org/wiki/xacro">
 
     <xacro:arg name="robot_namespace" default="/" />
+    <!-- Enable/disable the myCobot 280 arm (default: on for cobot build) -->
+    <xacro:arg name="with_arm" default="true" />
+
     <xacro:include filename="$(find limo_description)/urdf/limo_xacro.xacro" />
     <xacro:include filename="$(find limo_description)/urdf/limo_four_diff.gazebo" />
+    <!-- myCobot 280 arm + gripper (included only when with_arm is true) -->
+    <xacro:if value="$(arg with_arm)">
+      <xacro:include filename="$(find limo_description)/urdf/mycobot280_arm.xacro" />
+    </xacro:if>
 
     <!-- Variables -->
     <xacro:property name="M_PI" value="3.14159"/>
@@ -88,4 +99,18 @@
     <xacro:limo_wheel parent_prefix="base_link" wheel_prefix="rear_right" reflect="-1">
         <origin xyz="${-wheelbase/2} ${-track/2} ${wheel_vertical_offset}" rpy="${M_PI} 0 0" />
     </xacro:limo_wheel>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         myCobot 280 Pi arm mount
+         arm_base_link is rigidly fixed to the LIMO top plate.
+         Offset: +60 mm above base_link, +30 mm forward on the chassis.
+    ════════════════════════════════════════════════════════════════ -->
+    <xacro:if value="$(arg with_arm)">
+      <joint name="arm_base_joint" type="fixed">
+        <parent link="base_link"/>
+        <child  link="arm_base_link"/>
+        <origin xyz="0.030 0.0 0.060" rpy="0 0 0"/>
+      </joint>
+    </xacro:if>
+
 </robot>

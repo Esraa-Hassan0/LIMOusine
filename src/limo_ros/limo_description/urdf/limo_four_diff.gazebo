@@ -51,12 +51,19 @@
     </gazebo>
 
     <gazebo>
-        <!-- gazebo_ros_control removed: it conflicts with the skid-steer plugin.
-             Both plugins claim the wheel joints via VelocityJointInterface; with no
-             controller_manager spawning controllers, gazebo_ros_control holds the
-             joints at zero torque and fights the skid-steer plugin, causing barely
-             perceptible wheel motion.  The skid-steer plugin drives /cmd_vel
-             directly and needs no ros_control stack. -->
+        <!-- gazebo_ros_control: manages the arm + gripper joints via ros_control.
+             The skid-steer plugin drives the wheel joints directly (bypasses
+             ros_control entirely), so there is no conflict.  The wheel
+             VelocityJointInterface transmissions are claimed here by
+             DefaultRobotHWSim but the skid-steer plugin overrides them at the
+             physics level, which is harmless.
+             Only ONE instance of this plugin must exist in the whole URDF;
+             the arm xacro does NOT add a second one. -->
+        <plugin name="gazebo_ros_control" filename="libgazebo_ros_control.so">
+            <robotNamespace>/</robotNamespace>
+            <robotSimType>gazebo_ros_control/DefaultRobotHWSim</robotSimType>
+            <legacyModeNS>true</legacyModeNS>
+        </plugin>
         <plugin name="four_diff_controller" filename="libgazebo_ros_skid_steer_drive.so">
             <updateRate>100.0</updateRate>
             <robotNamespace>$(arg robot_namespace)</robotNamespace>
