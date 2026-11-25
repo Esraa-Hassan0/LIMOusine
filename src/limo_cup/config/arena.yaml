@@ -1,5 +1,5 @@
-# Arena geometry (meters). ASSUMED values - TODO - replace with the real arena
-# dimensions then re-run scripts/gen_world.py.
+# Arena geometry (meters). ASSUMED values - replace with the real arena
+# dimensions from the instructors, then re-run scripts/gen_world.py.
 arena:
   half_width_x: 2.0      # arena spans x in [-2, 2]
   depth_per_side: 2.5    # each area spans |y| in [0, 2.5]
@@ -33,7 +33,10 @@ obstacles:
 robot_spawn: {x: 0.0, y: -0.8, yaw: 0.0}
 
 # Manipulation / navigation tuning
-wall_standoff: 0.30     # chassis distance from wall when lifting a cube over it
+wall_standoff: 0.40     # chassis distance from wall when lifting a cube over it
 cube_standoff: 0.25     # distance from cube where the arm takes over
 inflation_penalty_dist: 0.35   # cubes closer than this to an obstacle are "risky"
 max_grasp_retries: 2
+# Exploration goals are moved to the nearest cell whose global-costmap cost is <= this
+# (0..100 scale). 35 ~ 0.28 m from an obstacle surface; lower = keeps further away.
+goal_max_cost: 35
