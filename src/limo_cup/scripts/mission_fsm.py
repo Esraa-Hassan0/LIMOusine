@@ -81,10 +81,13 @@ class Mission:
         self.pick_srv = rospy.ServiceProxy("/limo_cup/arm/pick", Trigger)
         self.transfer_srv = rospy.ServiceProxy("/limo_cup/arm/transfer", Trigger)
         self.stow_srv = rospy.ServiceProxy("/limo_cup/arm/stow", Trigger)
+        self.holding_srv = rospy.ServiceProxy("/limo_cup/arm/is_holding", Trigger)
 
     # -- helpers ---------------------------------------------------------
     def _cubes_cb(self, msg):
-        self.cubes = json.loads(msg.data)
+        cubes = json.loads(msg.data)
+        self.cubes = [c for c in cubes
+                      if (c["y"] - self.wall_y) * self.own_side > 0]
 
     def _map_cb(self, msg):
         self.map = msg
@@ -394,6 +397,31 @@ class Mission:
             rate.sleep()
         self.cmd_pub.publish(Twist())            # stop before move_base takes over
 
+    def back_away_from_wall(self, timeout=10.0):
+        """Reverse out of the wall inflation band before navigation resumes."""
+        clear_dist = self.cfg["wall_standoff"] + 0.10
+        yaw_goal = math.pi / 2 if self.own_side < 0 else -math.pi / 2
+        rate, t0 = rospy.Rate(20), rospy.Time.now()
+        while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < timeout:
+            pose = self._pose3()
+            if pose is not None:
+                dist = (self.wall_y - pose[1]) * (-self.own_side)
+                if dist >= clear_dist:
+                    self.cmd_pub.publish(Twist())
+                    rospy.loginfo("backed away from wall to %.2f m", dist)
+                    return True
+                yaw_err = wrap_angle(yaw_goal - pose[2])
+                # Keep backing away while correcting heading; spinning here could sweep the
+                # chassis into the wall, which is why the earlier in-place turn was blocked.
+                cmd = Twist(linear=Vector3(-0.10, 0.0, 0.0),
+                            angular=Vector3(0.0, 0.0,
+                                            max(-0.25, min(0.25, 1.5 * yaw_err))))
+                self.cmd_pub.publish(cmd)
+            rate.sleep()
+        self.cmd_pub.publish(Twist())
+        rospy.logwarn("could not back away from wall to %.2f m after transfer", clear_dist)
+        return False
+
     def _pose3(self):
         """(x, y, yaw) in the map frame, or None if tf is unavailable."""
         try:
@@ -438,6 +466,7 @@ class Mission:
         self.mb.wait_for_server()
         state = "SELECT"
         cube = None
+        cube_is_held = False
         while not rospy.is_shutdown():
             if self.explored_at is None:   # stay quiet while idling
                 rospy.loginfo("state: %s", state)
@@ -511,6 +540,7 @@ class Mission:
                     ok = self.pick_srv().success
                 except rospy.ServiceException:
                     ok = False
+                cube_is_held = ok
                 state = "GOTO_WALL" if ok else "RECOVER"
 
             elif state == "GOTO_WALL":
@@ -529,21 +559,33 @@ class Mission:
                 except rospy.ServiceException:
                     ok = False
                 if ok:
+                    cube_is_held = False
                     self.score_log.append(cube["id"])
                     # Never pick the same cube again (with the stub arm it stays where it is).
                     self.failures[cube["id"]] = 99
                     rospy.loginfo("transferred %s (%d total)", cube["id"], len(self.score_log))
+                    self.back_away_from_wall()
+                    try:
+                        self.clear_srv()
+                        rospy.loginfo("cleared navigation costmaps after transfer")
+                    except rospy.ServiceException as e:
+                        rospy.logwarn("could not refresh costmaps after transfer: %s", e)
                 state = "SELECT" if ok else "RECOVER"
 
             elif state == "RECOVER":
-                if cube:
+                try:
+                    holding = self.holding_srv().success
+                except rospy.ServiceException:
+                    holding = cube_is_held
+                if cube and not holding:
                     self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
                 try:
                     self.stow_srv()
                 except rospy.ServiceException:
                     pass
                 self.mb.cancel_all_goals()
-                state = "SELECT"
+                cube_is_held = holding
+                state = "GOTO_WALL" if holding and cube else "SELECT"
 
 
 if __name__ == "__main__":

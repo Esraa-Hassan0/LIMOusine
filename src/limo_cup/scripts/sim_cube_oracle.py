@@ -22,10 +22,12 @@ from gazebo_msgs.srv import GetModelState, GetWorldProperties
 from std_msgs.msg import String
 
 
-def visible_cubes(cubes, robot_xy, max_range):
-    """cubes: [{"id","color","x","y"}] -> those within max_range of robot_xy."""
+def visible_cubes(cubes, robot_xy, max_range, own_side=None, wall_y=0.0):
+    """Return nearby cubes on our side of the arena wall."""
     rx, ry = robot_xy
-    return [c for c in cubes if (c["x"] - rx) ** 2 + (c["y"] - ry) ** 2 <= max_range ** 2]
+    return [c for c in cubes
+            if (c["x"] - rx) ** 2 + (c["y"] - ry) ** 2 <= max_range ** 2
+            and (own_side is None or (c["y"] - wall_y) * own_side > 0)]
 
 
 SPAWNED = re.compile(r"^cube_(red|blue|green|yellow)_")
@@ -44,6 +46,8 @@ def main():
     with open(rospy.get_param("~config")) as f:
         cfg = yaml.safe_load(f)
     names = {c["name"]: c["color"] for c in cfg["cubes"]}
+    own_side = cfg["own_side"]
+    wall_y = cfg["arena"]["wall_y"]
     max_range = rospy.get_param("~range", 3.0)
     robot = rospy.get_param("~robot_model", "limo")
     rospy.wait_for_service("/gazebo/get_model_state")
@@ -67,7 +71,8 @@ def main():
                     if s.success:
                         cubes.append({"id": name, "color": color,
                                       "x": s.pose.position.x, "y": s.pose.position.y})
-                vis = visible_cubes(cubes, (r.pose.position.x, r.pose.position.y), max_range)
+                vis = visible_cubes(cubes, (r.pose.position.x, r.pose.position.y), max_range,
+                                    own_side, wall_y)
                 pub.publish(String(json.dumps(vis)))
         except rospy.ServiceException:
             pass
