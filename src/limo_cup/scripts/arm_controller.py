@@ -190,7 +190,7 @@ class MyCobotBackend:
         r = self.r
         frac = clip(2.0 * fq / self.max_width, 0.0, 1.0)
         value = r["gripper_closed_value"] + frac * (r["gripper_open_value"] - r["gripper_closed_value"])
-        self.mc.set_gripper_value(int(value), 50)
+        self.mc.set_gripper_value(int(value), r["gripper_speed"])
         rospy.sleep(0.8)
 
     def attach_nearest(self):
@@ -313,8 +313,10 @@ class ArmController:
         for q in qs:
             self._move(self._q6(q), speed=speed, smooth=False)
 
-    def _move_fingers(self, fq, speed=0.03):
+    def _move_fingers(self, fq, speed=None):
         """Move both fingers to half-opening fq (m), slowly enough not to fling a cube."""
+        if speed is None:
+            speed = self.grip["move_speed"]
         fq = clip(fq, 0.0, self.grip["max_width"] / 2)
         if not self.backend.streams:
             self.backend.command_gripper(fq)
@@ -530,12 +532,12 @@ class ArmController:
             try:
                 self._move(self._q6(plan["cross"][0]))
                 self._path(plan["cross"], speed=0.8)
-                self._path(plan["lower"], speed=0.5)
+                # self._path(plan["lower"], speed=0.5)
                 rospy.sleep(0.3)
                 self.backend.detach()                     # release: the cube drops and settles
                 self._open()
                 rospy.sleep(1.0)
-                self._path(plan["lower"][::-1], speed=0.6)
+                # self._path(plan["lower"][::-1], speed=0.6)
                 self._path(plan["cross"][::-1], speed=0.8)
                 model = self.held_model
                 self.holding, self.held_model, self.held_target = False, None, None
