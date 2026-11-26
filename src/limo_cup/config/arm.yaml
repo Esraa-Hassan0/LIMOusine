@@ -1,0 +1,102 @@
+# myCobot 280 (M5) mounted on a LIMO Pro, plus an adaptive parallel gripper.
+# ONE source of truth: urdf/limo_cobot.xacro (load_yaml) and scripts/arm_controller.py read this file.
+#
+# !! Dimensions marked (ASSUMED) are my best estimates from public specs and must be measured on
+# !! your robot. Change them HERE, nothing else needs editing (the sim model rebuilds from it).
+
+# ---- LIMO Pro chassis (322 x 220 mm, ~251 mm tall incl. sensors) ----
+chassis:
+  length: 0.322          # m
+  width: 0.160           # body box (wheels add the rest of the 0.22 m)
+  height: 0.070
+  body_z: 0.040          # body centre above base_link (base_link = wheel axle height)
+  wheel_radius: 0.045    # base_link sits wheel_radius above the floor
+  wheel_x: 0.100         # wheelbase 0.2 m  (AgileX driver: wheelbase_ = 0.2)
+  wheel_y: 0.086         # track 0.172 m    (AgileX driver: track_ = 0.172)
+  wheel_width: 0.048
+  mass: 3.6
+  wheel_mass: 0.2
+
+# ---- sensors, in base_link (AgileX limo_start.launch uses lidar x=0.105 z=0.08) ----
+lidar:
+  x: 0.105
+  z: 0.080
+  min_range: 0.05
+  max_range: 8.0
+  # The arm column stands next to the lidar plane and blocks the rear. +-2.44 rad = +-140 deg.
+  half_fov: 2.44
+camera:                  # Orbbec Dabai (ASSUMED mounting)
+  x: 0.120
+  z: 0.100
+  pitch_down: 0.30       # rad
+  hfov: 1.15             # ~66 deg
+  near: 0.20
+  far: 4.0
+
+# ---- arm geometry (myCobot 280: link lengths 131.22 / 110.4 / 96 mm, 280 mm radius) ----
+arm:
+  mount_x: 0.030         # (ASSUMED) arm base position on the top deck, from base_link
+  mount_z: 0.075         # top deck height above base_link
+  d1: 0.1312             # deck -> shoulder (joint 2) axis
+  L1: 0.1104             # shoulder -> elbow
+  L2: 0.0960             # elbow -> wrist (joint 4)
+  L4: 0.1000             # joint 4 -> joints 5/6 (wrist). (ASSUMED simplification of 63.4+75.05 mm)
+  L6: 0.0600             # joints 5/6 -> finger-pad centre = TCP. (ASSUMED, includes gripper)
+  # Joint limits (rad). j5, j6 are held at 0 by the controller; the planar IK uses j1..j4.
+  limits:
+    joint1: [-2.93, 2.93]
+    joint2: [-2.88, 2.88]
+    joint3: [-2.88, 2.88]
+    joint4: [-2.88, 2.88]
+    joint5: [-2.70, 2.70]
+    joint6: [-3.05, 3.05]
+  max_joint_speed: 1.2   # rad/s used for interpolation (sim)
+
+# ---- gripper (parallel, symmetric fingers; opening = distance between finger pads) ----
+gripper:
+  open_width: 0.075      # (ASSUMED) max opening. Must exceed the cube diagonal 0.057 m.
+  max_width: 0.080
+  finger_thick: 0.012
+  finger_len: 0.035
+  finger_depth: 0.016
+  close_margin: 0.001    # close to cube_size - margin (soft pinch, never crush)
+  stow_width: 0.030
+
+# ---- task poses, all as tool-tip targets relative to the SHOULDER axis (r forward, z up) ----
+poses:
+  ground_clear: 0.020    # TCP height for a floor cube = cube_size / 2
+  pregrasp_above: 0.080  # hover height above the grasp height
+  stow_r: 0.07           # tip held above the deck, inside the chassis outline
+  stow_z_above_ground: 0.20
+  carry_z_above_ground: 0.20
+  wall_clear_z: 0.15     # cube centre height while crossing the wall (wall is 0.10 m)
+  drop_z: 0.06           # cube centre height when released
+  drop_beyond_wall: 0.08 # tip distance past the wall centre line at release (cube lands ~4.5 cm clear)
+  tool_pitch_candidates_deg: [180, 165, 150, 135, 120, 105, 90]   # 180 = pointing straight down
+
+# ---- approach and docking (used by pick / transfer) ----
+dock:
+  cube_r_des: 0.22       # shoulder-to-cube distance wanted before grasping
+  cube_r_tol: 0.03
+  wall_dist: 0.22        # base_link centre to wall centre line while transferring (nose ~4 cm from the wall)
+  wall_dist_tol: 0.01
+  yaw_tol: 0.04
+  creep_speed: 0.05
+  max_reverse: 0.15
+  turn_speed: 0.4
+
+# ---- simulation helper ----
+sim:
+  grasp_assist: true     # hold the cube rigidly to the gripper after closing (Gazebo only)
+  assist_hz: 50.0
+  attach_dist: 0.05      # cube must be this close to the TCP to count as grasped
+
+# ---- real arm (pymycobot). Verify every value before powering the arm on the robot ----
+real:
+  port: /dev/ttyACM0
+  baud: 115200
+  speed: 30              # 1-100
+  joint_sign: [1, 1, 1, 1, 1, 1]      # sim -> real angle sign   (CHECK on the real arm)
+  joint_offset_deg: [0, 0, 0, 0, 0, 0]
+  gripper_open_value: 100
+  gripper_closed_value: 0

@@ -18,7 +18,13 @@
   <!-- Dynamic cube map update: non-target cubes become costmap obstacles. -->
   <node pkg="limo_cup" type="cube_layer.py" name="cube_layer" output="screen"/>
 
-  <node pkg="limo_cup" type="arm_controller.py" name="arm_controller" output="screen"/>
+  <!-- arm_backend:=sim (Gazebo + grasp assist) or mycobot (real arm via pymycobot, untested) -->
+  <arg name="arm_backend" default="sim"/>
+  <node pkg="limo_cup" type="arm_controller.py" name="arm_controller" output="screen">
+    <param name="backend" value="$(arg arm_backend)"/>
+    <param name="arm_config" value="$(find limo_cup)/config/arm.yaml"/>
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
   <node pkg="limo_cup" type="mission_fsm.py" name="mission_fsm" output="screen">
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
   </node>

@@ -5,6 +5,9 @@
     <xacro:arg name="robot_namespace" default="/" />
     <xacro:include filename="$(find limo_description)/urdf/limo_xacro.xacro" />
     <xacro:include filename="$(find limo_description)/urdf/limo_four_diff.gazebo" />
+    <!-- Cobot arm (6-DOF + gripper) mounted on the chassis top plate -->
+    <xacro:include filename="$(find limo_description)/urdf/limo_arm.xacro" />
+    <xacro:include filename="$(find limo_description)/urdf/limo_arm.gazebo" />
 
     <!-- Variables -->
     <xacro:property name="M_PI" value="3.14159"/>

@@ -1,0 +1,96 @@
+<?xml version="1.0"?>
+<!--
+  Gazebo-specific extensions for the LIMO arm.
+  - Transmissions so gazebo_ros_control can drive the joints.
+  - Surface properties for the gripper fingers (friction for cube grasping).
+  - A mimic-less gripper: both fingers share the same controller channel
+    (gripper_left_joint). The right finger is driven by the same command
+    via a mimic joint plugin so they always move symmetrically.
+-->
+<robot name="limo_arm_gazebo" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <!-- ── Transmissions (VelocityJointInterface for arm, PositionJointInterface
+           for gripper fingers so the controller can hold a grip) ── -->
+
+  <xacro:macro name="arm_revolute_transmission" params="joint_name">
+    <transmission name="${joint_name}_trans">
+      <type>transmission_interface/SimpleTransmission</type>
+      <joint name="${joint_name}">
+        <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+      </joint>
+      <actuator name="${joint_name}_motor">
+        <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+        <mechanicalReduction>1</mechanicalReduction>
+      </actuator>
+    </transmission>
+  </xacro:macro>
+
+  <xacro:arm_revolute_transmission joint_name="joint1"/>
+  <xacro:arm_revolute_transmission joint_name="joint2"/>
+  <xacro:arm_revolute_transmission joint_name="joint3"/>
+  <xacro:arm_revolute_transmission joint_name="joint4"/>
+  <xacro:arm_revolute_transmission joint_name="joint5"/>
+  <xacro:arm_revolute_transmission joint_name="joint6"/>
+
+  <!-- Gripper fingers use PositionJointInterface so they hold position under load -->
+  <transmission name="gripper_left_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="gripper_left_joint">
+      <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="gripper_left_motor">
+      <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+
+  <transmission name="gripper_right_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="gripper_right_joint">
+      <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="gripper_right_motor">
+      <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+
+  <!-- ── Gazebo visual materials (URDF <material> is ignored by Gazebo) ── -->
+  <gazebo reference="arm_base_link"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="arm_link1"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="arm_link2"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="arm_link3"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="arm_link4"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="arm_link5"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="arm_link6"><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="gripper_base_link"><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="gripper_left_link"><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="gripper_right_link"><material>Gazebo/Orange</material></gazebo>
+
+  <!-- ── Gripper finger surface properties: high friction so cubes don't slip ── -->
+  <gazebo reference="gripper_left_link">
+    <mu1>2.0</mu1>
+    <mu2>2.0</mu2>
+    <kp>1000000</kp>
+    <kd>10.0</kd>
+  </gazebo>
+  <gazebo reference="gripper_right_link">
+    <mu1>2.0</mu1>
+    <mu2>2.0</mu2>
+    <kp>1000000</kp>
+    <kd>10.0</kd>
+  </gazebo>
+
+  <!-- ── gazebo_ros_control plugin for the arm only ──
+       Note: the mobile base uses the skid-steer plugin (no ros_control stack).
+       The arm joints DO need ros_control so trajectory controllers work.
+       A separate robotNamespace separates arm topics from base topics. -->
+  <gazebo>
+    <plugin name="arm_gazebo_ros_control" filename="libgazebo_ros_control.so">
+      <robotNamespace>/arm</robotNamespace>
+      <robotSimType>gazebo_ros_control/DefaultRobotHWSim</robotSimType>
+      <legacyModeNS>false</legacyModeNS>
+    </plugin>
+  </gazebo>
+
+</robot>
