@@ -17,6 +17,7 @@ import numpy as np
 import rospy
 import tf2_ros
 import tf2_geometry_msgs  # noqa: F401  (registers PoseStamped transforms)
+import yaml
 from cv_bridge import CvBridge
 from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import CameraInfo, Image
@@ -44,6 +45,10 @@ class CubeDetector:
         self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
         self.forget_after = rospy.get_param("~forget_after", 30.0)
         self.map_frame = rospy.get_param("~map_frame", "map")
+        with open(rospy.get_param("~config")) as f:
+            arena_cfg = yaml.safe_load(f)
+        self.own_side = arena_cfg["own_side"]
+        self.wall_y = arena_cfg["arena"]["wall_y"]
 
         rospy.Subscriber(rospy.get_param("~info_topic", "/limo/color/camera_info"),
                          CameraInfo, self._info_cb, queue_size=1)
@@ -108,7 +113,8 @@ class CubeDetector:
                        if now - t["last_seen"] < self.forget_after}
         self.pub.publish(String(json.dumps(
             [{"id": k, "color": t["color"], "x": t["x"], "y": t["y"]}
-             for k, t in self.tracks.items()])))
+             for k, t in self.tracks.items()
+             if (t["y"] - self.wall_y) * self.own_side > 0])))
 
     def _update_track(self, color, x, y, now):
         best, best_d = None, self.assoc_dist

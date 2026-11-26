@@ -9,7 +9,9 @@
   <arg name="cube_source" default="camera"/>
 
   <node pkg="limo_cup" type="cube_detector.py" name="cube_detector" output="screen"
-        if="$(eval arg('cube_source') == 'camera')"/>
+        if="$(eval arg('cube_source') == 'camera')">
+    <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
+  </node>
   <node pkg="limo_cup" type="sim_cube_oracle.py" name="sim_cube_oracle" output="screen"
         if="$(eval arg('cube_source') == 'oracle')">
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>

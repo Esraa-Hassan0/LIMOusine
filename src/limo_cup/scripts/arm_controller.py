@@ -250,6 +250,7 @@ class ArmController:
         rospy.Service("/limo_cup/arm/pick", Trigger, self.srv_pick)
         rospy.Service("/limo_cup/arm/transfer", Trigger, self.srv_transfer)
         rospy.Service("/limo_cup/arm/stow", Trigger, self.srv_stow)
+        rospy.Service("/limo_cup/arm/is_holding", Trigger, self.srv_is_holding)
         rospy.Service("/limo_cup/arm/open", Trigger, lambda _r: self._simple(self._open))
         rospy.Service("/limo_cup/arm/close", Trigger, lambda _r: self._simple(self._close_on_cube))
         rospy.loginfo("[arm] ready (stowed)")
@@ -458,6 +459,13 @@ class ArmController:
         with self.lock:
             ok = self._go_stow()
         return TriggerResponse(success=ok, message="stowed" if ok else "no stow solution")
+
+    def srv_is_holding(self, _req):
+        with self.lock:
+            holding = self.holding
+            target = self.held_target
+        return TriggerResponse(success=holding,
+                               message="holding %s" % target if holding else "not holding")
 
     def srv_pick(self, _req):
         with self.lock:

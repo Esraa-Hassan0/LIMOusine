@@ -33,10 +33,10 @@ obstacles:
 robot_spawn: {x: 0.0, y: -0.8, yaw: 0.0}
 
 # Manipulation / navigation tuning
-wall_standoff: 0.30     # NAVIGATION goal distance (base_link to wall). The arm's transfer step then creeps in
+wall_standoff: 0.55     # NAVIGATION goal stays outside the wall inflation band; the arm then creeps
                         # to dock.wall_dist in config/arm.yaml (0.22 m) before lifting the cube over.
-cube_standoff: 0.25     # base_link-to-cube distance at the end of navigation; pick then fine-aligns to
-                        # dock.cube_r_des (arm.yaml). 0.25 from base_link = 0.22 from the arm shoulder.
+cube_standoff: 0.30     # base_link-to-cube distance at the end of navigation; pick then fine-aligns to
+                        # dock.cube_r_des (arm.yaml). The arm fine-aligns after navigation.
 inflation_penalty_dist: 0.35   # cubes closer than this to an obstacle are "risky"
 max_grasp_retries: 2
 # Exploration goals are moved to the nearest cell whose global-costmap cost is <= this

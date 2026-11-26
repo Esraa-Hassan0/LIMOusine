@@ -265,8 +265,8 @@ assume (see section 6).
 - **Odom fusion and TF.** Gazebo (or the robot driver) already publishes `odom→base_link`. Do not
   use `fuse_tf:=true` unless that transform is switched off (`publishOdomTF` in the Gazebo drive
   plugin, or the driver's TF option), or the two will fight and localisation will jump.
-- **Wall transfer distance** (`wall_standoff` 0.40 m) is chosen for navigation clearance, not
-  yet for the arm's reach. Confirm with the arm design.
+- **Wall transfer:** navigation stops outside the wall's inflated costmap area; the arm then
+  creeps to its configured transfer distance.
 - **Close to obstacles.** The planner can pass within a few centimetres of the pillar and box. A
   real touch costs 3 points. Wider margins (inflation settings) still need tuning.
 - `sim_cube_oracle.py` and the Gazebo ground truth in the stall report use `gazebo_msgs` and exist
