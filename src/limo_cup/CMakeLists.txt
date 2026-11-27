@@ -17,6 +17,7 @@ catkin_install_python(PROGRAMS
   scripts/odom_fusion.py
   scripts/cube_layer.py
   scripts/spawn_cube.py
+  scripts/spawn_obstacle.py
   scripts/nav_utils.py
   scripts/sim_cube_oracle.py
   scripts/costmap_probe.py
