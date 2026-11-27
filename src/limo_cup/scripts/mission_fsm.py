@@ -27,7 +27,7 @@ from cube_selector import select_cube, wall_transfer_pose  # noqa: E402
 from frontier import pick_frontier, snap_to_clear_cell  # noqa: E402
 from map_obstacles import obstacle_circles  # noqa: E402
 from nav_utils import (stall_action, nearest_in_robot_frame, clear_circle,  # noqa: E402
-                       nearest_blocked, wrap_angle)
+                       nearest_blocked, wrap_angle, patrol_waypoints)
 from costmap_probe import render, describe, parse_footprint, DEFAULT_FOOTPRINT  # noqa: E402
 try:  # simulator ground truth, only available when running under Gazebo
     from gazebo_msgs.srv import GetModelState
@@ -78,6 +78,10 @@ class Mission:
         self.explore_reached = 0    # exploration goals actually reached
         self.explore_retries = 0
         self.explored_at = None     # sim time when exploration last ran out of frontiers
+        a = self.cfg["arena"]
+        self.patrol_pts = patrol_waypoints(a["half_width_x"], a["depth_per_side"],
+                                           self.own_side, self.wall_y)
+        self.patrol_idx = 0
         self.pick_srv = rospy.ServiceProxy("/limo_cup/arm/pick", Trigger)
         self.transfer_srv = rospy.ServiceProxy("/limo_cup/arm/transfer", Trigger)
         self.stow_srv = rospy.ServiceProxy("/limo_cup/arm/stow", Trigger)
@@ -172,6 +176,29 @@ class Mission:
             # against frontier coordinates.)
             self.frontier_blacklist.append(frontier)
         return True
+
+    def patrol_once(self):
+        """Drive to the next reachable patrol waypoint on our side to search for new cubes."""
+        rx, ry = self.robot_xy()
+        n = len(self.patrol_pts)
+        for _ in range(n):
+            pt = self.patrol_pts[self.patrol_idx]
+            self.patrol_idx = (self.patrol_idx + 1) % n
+            spot = self.clear_spot(pt)
+            if spot is None:
+                continue
+            if math.hypot(spot[0] - rx, spot[1] - ry) < 0.4:
+                continue
+            if not self.reachable(rx, ry, spot[0], spot[1]):
+                continue
+            rospy.loginfo("patrolling to (%.2f, %.2f) for new cubes", spot[0], spot[1])
+            yaw = math.atan2(spot[1] - ry, spot[0] - rx)
+            self.interrupted = False
+            self.goto(spot[0], spot[1], yaw, timeout=40.0,
+                      stop_when=lambda: bool(self.cubes), reach_dist=0.35)
+            return True
+        rospy.sleep(1.0)
+        return False
 
     def clear_spot(self, frontier):
         """Nearest spot to `frontier` that is clear of obstacle margins, or None.
@@ -392,7 +419,7 @@ class Mission:
             err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
             if abs(err) < tol:
                 break
-            w = direction * min(0.8, max(0.4, 1.2 * abs(err)))
+            w = direction * min(1.5, max(0.5, 1.8 * abs(err)))
             self.cmd_pub.publish(Twist(angular=Vector3(0.0, 0.0, w)))
             rate.sleep()
         self.cmd_pub.publish(Twist())            # stop before move_base takes over
@@ -509,18 +536,18 @@ class Mission:
                         state = "SELECT"
                         continue
                     else:
-                        # Do NOT quit: cubes can be added during a run. Keep watching for
-                        # them, and look at the arena again once a minute.
+                        # Do NOT quit or idle: cubes can appear mid-run, so keep patrolling
+                        # our side of the arena and re-check frontiers once per minute.
                         now = rospy.Time.now().to_sec()
                         if self.explored_at is None:
                             rospy.loginfo("exploration finished: %d goals reached, no frontiers "
-                                          "left (%d skipped) - watching for new cubes",
+                                          "left (%d skipped) - switching to patrol for new cubes",
                                           self.explore_reached, len(self.frontier_blacklist))
                             self.explored_at = now
                         elif now - self.explored_at > 60.0:
                             self.frontier_blacklist = []
                             self.explored_at = None
-                        rospy.sleep(1.0)
+                        self.patrol_once()
                         state = "SELECT"
                         continue
                     break

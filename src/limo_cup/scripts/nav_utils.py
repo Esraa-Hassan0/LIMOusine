@@ -83,6 +83,23 @@ def nearest_in_robot_frame(pose, named_xy, k=3):
     return rows[:k]
 
 
+def patrol_waypoints(half_width_x, depth_per_side, own_side, wall_y, margin=0.55):
+    """Loop of well-spaced (x, y) patrol waypoints covering `own_side` of the arena."""
+    x_lo = -half_width_x + margin
+    x_hi = half_width_x - margin
+    y_near = wall_y + own_side * margin
+    y_far = wall_y + own_side * (depth_per_side - margin)
+    y_mid = 0.5 * (y_near + y_far)
+    return [
+        (round(x_lo, 2), round(y_near, 2)),
+        (round(0.0, 2), round(y_mid, 2)),
+        (round(x_hi, 2), round(y_near, 2)),
+        (round(x_hi, 2), round(y_far, 2)),
+        (round(0.0, 2), round(y_far, 2)),
+        (round(x_lo, 2), round(y_far, 2)),
+    ]
+
+
 if __name__ == "__main__":
     here = (0.0, -0.8, 0.0)
     assert stall_action(here, (0.0, -0.78, 0.02), cleared=False) == "clear"
@@ -126,3 +143,9 @@ if __name__ == "__main__":
     assert nearest_blocked(c2, 0.1, (0, 0), 2.0, 2.0, search=0.3) is None   # beyond the search range
     assert nearest_blocked(c2, 0.1, (0, 0), 9.0, 9.0) is None               # outside the map
     print("nearest_blocked ok")
+    pts = patrol_waypoints(2.0, 2.5, own_side=-1, wall_y=0.0, margin=0.55)
+    assert len(pts) == 6
+    assert all(-1.45 <= x <= 1.45 and -1.95 <= y <= -0.55 for x, y in pts), pts
+    pts_pos = patrol_waypoints(2.0, 2.5, own_side=1, wall_y=0.0, margin=0.55)
+    assert all(0.55 <= y <= 1.95 for _, y in pts_pos), pts_pos
+    print("patrol_waypoints ok")
