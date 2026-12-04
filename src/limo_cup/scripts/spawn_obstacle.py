@@ -23,19 +23,19 @@ from gen_world import box, cyl, static_model  # noqa: E402
 OBS_RGB = (0.85, 0.45, 0.1)   # bright orange-brown so dynamic obstacles stand out in Gazebo
 
 
-def obstacle_sdf(name, x, y, shape="box", size=None, height=0.25):
+def obstacle_sdf(name, x, y, shape="box", size=None, height=0.16):
     """Return <sdf> XML for a static obstacle resting on the floor (tall enough for lidar)."""
     if shape == "cylinder":
-        r = size[0] if size else 0.10
+        r = size[0] if size else 0.05
         geom = cyl(r, height)
     else:
-        sx, sy = (size[0], size[1]) if size and len(size) >= 2 else (0.25, 0.20)
+        sx, sy = (size[0], size[1]) if size and len(size) >= 2 else (0.14, 0.10)
         geom = box(sx, sy, height)
     model = static_model(name, x, y, height / 2.0, geom, OBS_RGB)
     return '<?xml version="1.0"?><sdf version="1.6">%s</sdf>' % model
 
 
-def random_obstacle_xy(half_width_x=2.0, depth_per_side=2.5, own_side=-1, wall_y=0.0,
+def random_obstacle_xy(half_width_x=1.5, depth_per_side=1.5, own_side=-1, wall_y=0.0,
                        robot_xy=None, min_robot_dist=0.65, margin=0.45, rng=None):
     """Pick a random (x, y) on own_side, inside arena margins and away from the robot."""
     rng = rng or random
@@ -109,7 +109,7 @@ def main(argv):
                         help="Seconds between spawns when --count > 1")
     parser.add_argument("--ttl", type=float, default=0.0,
                         help="Auto-delete spawned obstacles after TTL seconds (0 = keep)")
-    parser.add_argument("--height", type=float, default=0.25, help="Obstacle height in metres")
+    parser.add_argument("--height", type=float, default=0.16, help="Obstacle height in metres")
     args = parser.parse_args(argv)
 
     import rospy
@@ -154,9 +154,9 @@ if __name__ == "__main__":
         assert 'name="dyn_obs_2"' in s_cyl and "<cylinder>" in s_cyl and "<radius>0.12</radius>" in s_cyl
         rng = random.Random(42)
         for _ in range(20):
-            x, y = random_obstacle_xy(robot_xy=(0.0, -0.8), min_robot_dist=0.65, rng=rng)
-            assert -1.55 <= x <= 1.55 and -2.05 <= y <= -0.45
-            assert math.hypot(x - 0.0, y + 0.8) >= 0.64
+            x, y = random_obstacle_xy(robot_xy=(0.0, -0.65), min_robot_dist=0.55, rng=rng)
+            assert -1.05 <= x <= 1.05 and -1.05 <= y <= -0.45
+            assert math.hypot(x - 0.0, y + 0.65) >= 0.54
         ax, ay = ahead_xy((0.0, -0.8, 0.0), dist=1.0)
         assert abs(ax - 1.0) < 1e-6 and abs(ay + 0.8) < 1e-6
         print("spawn_obstacle ok")

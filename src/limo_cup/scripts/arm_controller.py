@@ -223,6 +223,7 @@ class ArmController:
         self.own_side = robot_cfg.own_side(arena)
         self.map_frame, self.base_frame = robot_cfg.map_frame(), robot_cfg.frame("base_link")
         self.wall_y = arena["arena"]["wall_y"]
+        self.wall_thickness = arena["arena"]["wall_thickness"]
         self.arm = Arm(self.cfg)
         self.dock = self.cfg["dock"]
         self.grip = self.cfg["gripper"]
@@ -558,7 +559,7 @@ class ArmController:
             rospy.logwarn("[arm] drop not verified (no ground truth) - assuming success")
             return True, "released (unverified)"
         past = (xy[1] - self.wall_y) * (-self.own_side)       # >0: on the opposing side
-        need = self.cube_size / 2 + 0.015 + 0.005
+        need = self.cube_size / 2 + self.wall_thickness / 2 + 0.005
         if past >= need:
             rospy.loginfo("[arm] %s rests %.3f m past the wall: transferred", model, past)
             return True, "transferred"

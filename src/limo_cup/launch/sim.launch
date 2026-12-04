@@ -8,7 +8,7 @@
   <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
   <arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>
   <arg name="x" default="0.0"/>
-  <arg name="y" default="-0.8"/>
+  <arg name="y" default="-0.65"/>
   <arg name="yaw" default="0.0"/>
   <arg name="gui" default="true"/>
   <!-- lower these on a slow machine (software rendering): cam_w:=320 cam_h:=240 cam_rate:=5 -->
