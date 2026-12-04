@@ -65,14 +65,14 @@ gripper:
 
 # ---- task poses, all as tool-tip targets relative to the SHOULDER axis (r forward, z up) ----
 poses:
-  ground_clear: 0.020    # TCP height for a floor cube = cube_size / 2
+  ground_clear: 0.015    # TCP height for a floor cube = cube_size / 2
   pregrasp_above: 0.080  # hover height above the grasp height
   stow_r: 0.07           # tip held above the deck, inside the chassis outline
   stow_z_above_ground: 0.20
   carry_z_above_ground: 0.20
   wall_clear_z: 0.15     # cube centre height while crossing the wall (wall is 0.10 m)
   drop_z: 0.06           # cube centre height when released
-  drop_beyond_wall: 0.08 # tip distance past the wall centre line at release (cube lands ~4.5 cm clear)
+  drop_beyond_wall: 0.09 # tip distance past the wall centre line at release (clears 5 cm wall)
   tool_pitch_candidates_deg: [180, 165, 150, 135, 120, 105, 90]   # 180 = pointing straight down
 
 # ---- approach and docking (used by pick / transfer) ----

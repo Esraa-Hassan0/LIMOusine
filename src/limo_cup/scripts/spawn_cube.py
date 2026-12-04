@@ -15,13 +15,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_world import COLORS, static_model, box  # noqa: E402
 
-CUBE_SIZE = 0.04   # keep equal to cube_size in config/arena.yaml
+CUBE_SIZE = 0.03   # keep equal to cube_size in config/arena.yaml
 
 
 def cube_sdf(name, x, y, color, size=CUBE_SIZE):
     """<sdf> text for one dynamic cube resting on the floor."""
     model = static_model(name, x, y, size / 2, box(size, size, size), COLORS[color],
-                         mass=0.02, size_for_inertia=size)
+                         mass=0.015, size_for_inertia=size)
     return '<?xml version="1.0"?><sdf version="1.6">%s</sdf>' % model
 
 
@@ -54,8 +54,8 @@ def main(argv):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--test":
         s = cube_sdf("cube_red_1", -1.0, -1.5, "red")
-        assert 'name="cube_red_1"' in s and "<mass>0.02</mass>" in s and "<static>false" in s
-        assert "<pose>-1.0 -1.5 0.02 0 0 0</pose>" in s
+        assert 'name="cube_red_1"' in s and "<mass>0.015</mass>" in s and "<static>false" in s
+        assert "<pose>-1.0 -1.5 0.015 0 0 0</pose>" in s
         print("spawn_cube ok")
     else:
         sys.exit(main(sys.argv[1:]))

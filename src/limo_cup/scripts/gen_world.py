@@ -66,8 +66,8 @@ def main():
     parts = []
     # Wall: continuous, no opening.
     parts.append(static_model("center_wall", 0, wy, wh / 2, box(2 * hx, wt, wh), (0.6, 0.6, 0.6)))
-    # Outer boundary walls (taller so robots/cubes stay inside).
-    bh, bt = 0.25, 0.04
+    # Outer boundary walls (taller so robots/cubes stay inside, same thickness as center wall).
+    bh, bt = 0.25, wt
     parts.append(static_model("bound_n", 0, wy + d, bh / 2, box(2 * hx, bt, bh), (0.3, 0.3, 0.3)))
     parts.append(static_model("bound_s", 0, wy - d, bh / 2, box(2 * hx, bt, bh), (0.3, 0.3, 0.3)))
     parts.append(static_model("bound_e", hx, wy, bh / 2, box(bt, 2 * d, bh), (0.3, 0.3, 0.3)))
@@ -83,14 +83,14 @@ def main():
 
     for c in cfg["cubes"]:
         parts.append(static_model(c["name"], c["x"], c["y"], cs / 2, box(cs, cs, cs),
-                                  COLORS[c["color"]], mass=0.02, size_for_inertia=cs))
+                                  COLORS[c["color"]], mass=0.015, size_for_inertia=cs))
 
     world = f"""<?xml version="1.0"?>
 <sdf version="1.6">
   <world name="limo_cup_arena">
     <include><uri>model://sun</uri></include>
     <include><uri>model://ground_plane</uri></include>
-    <physics type="ode"><max_step_size>0.001</max_step_size></physics>
+    <physics type="ode"><max_step_size>0.002</max_step_size><real_time_update_rate>500</real_time_update_rate></physics>
 {''.join(parts)}
   </world>
 </sdf>
