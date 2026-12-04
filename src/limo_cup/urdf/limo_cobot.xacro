@@ -12,12 +12,21 @@
     /limo/depth/image_raw  /odom (+ TF odom->base_link)  /cmd_vel
     /arm_ctrl/<joint>_position_controller/command   (std_msgs/Float64, one per arm/finger joint)
     /arm_ctrl/joint_states
+
+  robot_ns:=r1 puts all of the above under /r1 (/r1/limo/scan, /r1/cmd_vel, /r1/arm_ctrl/...) and
+  prefixes the TF frames the plugins publish with "r1/" (r1/odom, r1/base_link, r1/laser_link ...),
+  matching robot_state_publisher's tf_prefix (set in spawn_robot.launch). Empty (default) = the single-robot names above.
 -->
 <robot name="limo" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>
   <xacro:arg name="cam_w" default="640"/>
   <xacro:arg name="cam_h" default="480"/>
   <xacro:arg name="cam_rate" default="10"/>
+  <xacro:arg name="robot_ns" default=""/>
+  <xacro:property name="rns" value="$(arg robot_ns)"/>
+  <!-- nsp: "" or "/r1" (topic prefix); fp: "" or "r1/" (TF frame prefix) -->
+  <xacro:property name="nsp" value="${'/' + rns if rns else ''}"/>
+  <xacro:property name="fp" value="${rns + '/' if rns else ''}"/>
 
   <xacro:property name="yaml_file" value="$(arg arm_yaml)"/>
   <xacro:property name="cfg" value="${load_yaml(yaml_file)}"/>
@@ -276,9 +285,9 @@
     <!-- Arm. No PID gains are loaded, so DefaultRobotHWSim drives the joints kinematically:
          exact, stable, gravity-independent. -->
     <plugin name="arm_ros_control" filename="libgazebo_ros_control.so">
-      <robotNamespace>/arm_ctrl</robotNamespace>
+      <robotNamespace>${nsp}/arm_ctrl</robotNamespace>
       <robotSimType>gazebo_ros_control/DefaultRobotHWSim</robotSimType>
-      <robotParam>/robot_description</robotParam>
+      <robotParam>${nsp}/robot_description</robotParam>
     </plugin>
   </gazebo>
 
@@ -286,19 +295,19 @@
     <!-- Base. Publishes /odom and TF odom->base_link (ground-truth pose, no wheel slip). -->
     <plugin name="skid_steer_drive_controller" filename="libgazebo_ros_skid_steer_drive.so">
       <updateRate>100.0</updateRate>
-      <robotNamespace>/</robotNamespace>
+      <robotNamespace>${nsp}/</robotNamespace>
       <leftFrontJoint>front_left_wheel</leftFrontJoint>
       <rightFrontJoint>front_right_wheel</rightFrontJoint>
       <leftRearJoint>rear_left_wheel</leftRearJoint>
       <rightRearJoint>rear_right_wheel</rightRearJoint>
       <wheelSeparation>${2 * ch['wheel_y']}</wheelSeparation>
       <wheelDiameter>${2 * ch['wheel_radius']}</wheelDiameter>
-      <robotBaseFrame>base_link</robotBaseFrame>
+      <robotBaseFrame>${fp}base_link</robotBaseFrame>
       <torque>20</torque>
       <topicName>cmd_vel</topicName>
       <commandTopic>cmd_vel</commandTopic>
       <odometryTopic>odom</odometryTopic>
-      <odometryFrame>odom</odometryFrame>
+      <odometryFrame>${fp}odom</odometryFrame>
       <broadcastTF>1</broadcastTF>
     </plugin>
   </gazebo>
@@ -325,8 +334,8 @@
         <noise><type>gaussian</type><mean>0.0</mean><stddev>0.01</stddev></noise>
       </ray>
       <plugin name="gazebo_ros_laser" filename="libgazebo_ros_laser.so">
-        <topicName>/limo/scan</topicName>
-        <frameName>laser_link</frameName>
+        <topicName>${nsp}/limo/scan</topicName>
+        <frameName>${fp}laser_link</frameName>
       </plugin>
     </sensor>
   </gazebo>
@@ -337,8 +346,8 @@
       <always_on>true</always_on>
       <update_rate>50</update_rate>
       <plugin name="imu_plugin" filename="libgazebo_ros_imu_sensor.so">
-        <topicName>/limo/imu</topicName>
-        <frameName>imu_link</frameName>
+        <topicName>${nsp}/limo/imu</topicName>
+        <frameName>${fp}imu_link</frameName>
         <updateRateHZ>50.0</updateRateHZ>
         <gaussianNoise>0.0</gaussianNoise>
         <initialOrientationAsReference>false</initialOrientationAsReference>
@@ -359,13 +368,14 @@
         <baseline>0.05</baseline>
         <alwaysOn>true</alwaysOn>
         <updateRate>$(arg cam_rate)</updateRate>
+        <robotNamespace>${nsp}</robotNamespace>   <!-- topics: <ns>/limo/color/... -->
         <cameraName>limo</cameraName>
         <imageTopicName>color/image_raw</imageTopicName>
         <cameraInfoTopicName>color/camera_info</cameraInfoTopicName>
         <depthImageTopicName>depth/image_raw</depthImageTopicName>
         <depthImageInfoTopicName>depth/camera_info</depthImageInfoTopicName>
         <pointCloudTopicName>depth/points</pointCloudTopicName>
-        <frameName>camera_optical_link</frameName>
+        <frameName>${fp}camera_optical_link</frameName>
         <pointCloudCutoff>${cm['near']}</pointCloudCutoff>
         <pointCloudCutoffMax>${cm['far']}</pointCloudCutoffMax>
         <distortionK1>0.0</distortionK1><distortionK2>0.0</distortionK2>

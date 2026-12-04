@@ -55,6 +55,32 @@ Launch arguments:
 | `navigation.launch` | `fuse_tf` | `false` | also publish the fused pose as TF (see section 6) |
 | `mission.launch` | `cube_source` | `camera` | `camera` = `cube_detector.py`, `oracle` = `sim_cube_oracle.py` |
 
+### Two robots (adversarial match)
+
+```bash
+roslaunch limo_cup full_dual.launch                        # r1 owns y<0, r2 owns y>0
+roslaunch limo_cup full_dual.launch cube_source:=oracle    # sim only: cubes from Gazebo truth
+roslaunch limo_cup full_dual.launch x:=-1.0 y:=-0.6       # r1 start pose; r2 starts at the mirror
+```
+
+Same code for both robots, nothing duplicated. `launch/robot.launch` holds one robot's whole
+stack (navigation + mission) and is included once by `full.launch` and twice by `full_dual.launch`
+(`robot_ns:=r1` / `r2`). Every node uses **relative** topic names, so inside `/r1` they become
+`/r1/cmd_vel`, `/r1/map`, `/r1/move_base`, `/r1/limo_cup/cubes` ... with no remaps. Per-robot
+settings are 4 params in the robot's namespace, read by `scripts/robot_cfg.py`:
+
+| Param | r1 | r2 | single robot |
+|---|---|---|---|
+| `own_side` | -1 | 1 | not set, `arena.yaml` value |
+| `frame_prefix` | `r1/` | `r2/` | empty |
+| `model_name` (Gazebo) | `limo_r1` | `limo_r2` | `limo` |
+| `map_frame` | `map` | `map` | `map` |
+
+The xacro takes `robot_ns`, so each robot's Gazebo plugins publish `/r1/limo/scan`, `/r1/odom`,
+`/r1/arm_ctrl/...` and TF frames `r1/odom`, `r1/base_link`, `r1/laser_link` ... Both gmapping
+instances share the `map` frame (in simulation it equals the Gazebo world), so RViz with fixed
+frame `map` shows both robots. With no namespace every name is the same as before.
+
 Add a cube during a run (simulation): `rosrun limo_cup spawn_cube.py <red|blue|green|yellow> <x> <y>`;
 remove one: `rosrun limo_cup spawn_cube.py --delete <name>`.
 
@@ -147,7 +173,10 @@ In words:
 
 | File | Role |
 |---|---|
-| `full.launch` | includes the three launch files below |
+| `full.launch` | one robot: `sim.launch` + `robot.launch` |
+| `full_dual.launch` | two robots: Gazebo + (`spawn_robot.launch` + `robot.launch`) for `r1` and for `r2` at the mirror pose |
+| `robot.launch` | one robot's stack in its namespace: `navigation.launch` + `mission.launch` |
+| `spawn_robot.launch` | spawns one robot (+ its controllers) in a namespace; used by `sim.launch` and `full_dual.launch` |
 | `sim.launch` | Gazebo arena, LIMO model, robot/joint state publishers |
 | `navigation.launch` | gmapping, odom fusion, virtual wall, move_base |
 | `mission.launch` | cube source, cube layer, arm controller, mission FSM |

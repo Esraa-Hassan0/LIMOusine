@@ -112,13 +112,16 @@ def describe(stats):
 
 def main():
     import rospy
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import robot_cfg
     import tf2_ros
     from nav_msgs.msg import OccupancyGrid
     from tf.transformations import euler_from_quaternion
 
     rospy.init_node("costmap_probe", anonymous=True)
-    topic = rospy.get_param("~topic", "/move_base/local_costmap/costmap")
-    footprint = parse_footprint(rospy.get_param("/move_base/local_costmap/footprint",
+    topic = rospy.get_param("~topic", "move_base/local_costmap/costmap")
+    footprint = parse_footprint(rospy.get_param("move_base/local_costmap/footprint",
                                                 DEFAULT_FOOTPRINT))
     tfbuf = tf2_ros.Buffer()
     tf2_ros.TransformListener(tfbuf)
@@ -128,7 +131,7 @@ def main():
         msg = rospy.wait_for_message(topic, OccupancyGrid, timeout=10.0)
         info = msg.info
         try:
-            t = tfbuf.lookup_transform(msg.header.frame_id, "base_link", rospy.Time(0),
+            t = tfbuf.lookup_transform(msg.header.frame_id, robot_cfg.frame("base_link"), rospy.Time(0),
                                        rospy.Duration(2.0))
         except Exception as e:
             print("tf lookup failed: %s" % e)

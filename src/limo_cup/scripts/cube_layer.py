@@ -27,17 +27,20 @@ def cube_points(cubes, target_id, ring=0.03, z=0.05):
 
 def main():
     import rospy
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import robot_cfg
     from sensor_msgs.msg import PointCloud2
     from sensor_msgs import point_cloud2
     from std_msgs.msg import Header, String
 
     rospy.init_node("cube_layer")
     st = {"cubes": [], "target": None, "n": -1}
-    rospy.Subscriber("/limo_cup/cubes", String, lambda m: st.update(cubes=json.loads(m.data)),
+    rospy.Subscriber("limo_cup/cubes", String, lambda m: st.update(cubes=json.loads(m.data)),
                      queue_size=1)
-    rospy.Subscriber("/limo_cup/target_cube", String, lambda m: st.update(target=m.data or None),
+    rospy.Subscriber("limo_cup/target_cube", String, lambda m: st.update(target=m.data or None),
                      queue_size=1)
-    pub = rospy.Publisher("/limo_cup/cube_obstacles", PointCloud2, queue_size=1)
+    pub = rospy.Publisher("limo_cup/cube_obstacles", PointCloud2, queue_size=1)
     rate = rospy.Rate(rospy.get_param("~rate", 4.0))
     while not rospy.is_shutdown():
         pts = cube_points(st["cubes"], st["target"])
@@ -45,7 +48,7 @@ def main():
             st["n"] = len(pts) // 4
             rospy.loginfo("cube layer: %d cube(s) marked as obstacles (target %s kept free)",
                           st["n"], st["target"])
-        hdr = Header(stamp=rospy.Time.now(), frame_id="map")
+        hdr = Header(stamp=rospy.Time.now(), frame_id=robot_cfg.map_frame())
         pub.publish(point_cloud2.create_cloud_xyz32(hdr, pts))
         rate.sleep()
 

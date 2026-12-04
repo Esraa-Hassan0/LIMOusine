@@ -100,7 +100,7 @@ def main():
     from tf.transformations import euler_from_quaternion, quaternion_from_euler
 
     rospy.init_node("odom_fusion")
-    odom_topic = rospy.get_param("~odom_topic", "/odom")
+    odom_topic = rospy.get_param("~odom_topic", "odom")
     imu_topic = rospy.get_param("~imu_topic", "")
     publish_tf = rospy.get_param("~publish_tf", False)
     truth_model = rospy.get_param("~truth_model", "")   # SIMULATION ONLY: Gazebo model name, e.g. limo
@@ -112,14 +112,15 @@ def main():
         except ImportError:
             rospy.logwarn("odom_fusion: gazebo_msgs missing, truth_model ignored")
     fuser = YawFuser(tau=rospy.get_param("~tau", 20.0))
-    pub = rospy.Publisher("/limo_cup/odom_fused", Odometry, queue_size=10)
+    pub = rospy.Publisher("limo_cup/odom_fused", Odometry, queue_size=10)
     br = tf2_ros.TransformBroadcaster() if publish_tf else None
     state = {"gyro": None, "t": None, "imu_t": None, "n": 0}
 
     if not imu_topic:                                   # auto-discover
         rospy.loginfo("odom_fusion: looking for a sensor_msgs/Imu topic ...")
         while not rospy.is_shutdown() and not imu_topic:
-            for name, typ in rospy.get_published_topics():
+            # only this robot's namespace, so r1 never picks up /r2/limo/imu
+            for name, typ in rospy.get_published_topics(rospy.get_namespace()):
                 if typ == "sensor_msgs/Imu":
                     imu_topic = name
                     break
