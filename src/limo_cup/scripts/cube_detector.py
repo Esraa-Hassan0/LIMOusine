@@ -22,6 +22,10 @@ from cv_bridge import CvBridge
 from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import robot_cfg  # noqa: E402
 
 # HSV ranges (OpenCV: H 0-179). TODO Tune against the simulator/real lighting.
 HSV_RANGES = {
@@ -44,19 +48,19 @@ class CubeDetector:
         self.next_id = 0
         self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
         self.forget_after = rospy.get_param("~forget_after", 30.0)
-        self.map_frame = rospy.get_param("~map_frame", "map")
+        self.map_frame = rospy.get_param("~map_frame", robot_cfg.map_frame())
         with open(rospy.get_param("~config")) as f:
             arena_cfg = yaml.safe_load(f)
-        self.own_side = arena_cfg["own_side"]
+        self.own_side = robot_cfg.own_side(arena_cfg)
         self.wall_y = arena_cfg["arena"]["wall_y"]
 
-        rospy.Subscriber(rospy.get_param("~info_topic", "/limo/color/camera_info"),
+        rospy.Subscriber(rospy.get_param("~info_topic", "limo/color/camera_info"),
                          CameraInfo, self._info_cb, queue_size=1)
-        rospy.Subscriber(rospy.get_param("~depth_topic", "/limo/depth/image_raw"),
+        rospy.Subscriber(rospy.get_param("~depth_topic", "limo/depth/image_raw"),
                          Image, self._depth_cb, queue_size=1)
-        rospy.Subscriber(rospy.get_param("~rgb_topic", "/limo/color/image_raw"),
+        rospy.Subscriber(rospy.get_param("~rgb_topic", "limo/color/image_raw"),
                          Image, self._rgb_cb, queue_size=1)
-        self.pub = rospy.Publisher("/limo_cup/cubes", String, queue_size=1, latch=True)
+        self.pub = rospy.Publisher("limo_cup/cubes", String, queue_size=1, latch=True)
 
     def _info_cb(self, msg):
         self.cam = msg

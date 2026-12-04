@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<!-- Spawn ONE LIMO Cobot into a running Gazebo, plus its arm controllers and state publishers.
+     This is the robot part of sim.launch, moved here so sim.launch (one robot) and
+     full_dual.launch (two robots) use the same code.
+
+       robot_ns ""  -> /cmd_vel, /limo/scan, /arm_ctrl ..., frames base_link, odom ...
+       robot_ns r1  -> /r1/cmd_vel, /r1/limo/scan, /r1/arm_ctrl ..., frames r1/base_link, r1/odom ...
+-->
+<launch>
+  <arg name="robot_ns" default=""/>
+  <arg name="model_name" default="limo"/>
+  <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
+  <arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>
+  <arg name="x" default="0.0"/>
+  <arg name="y" default="-0.8"/>
+  <arg name="yaw" default="0.0"/>
+  <arg name="cam_w" default="640"/>
+  <arg name="cam_h" default="480"/>
+  <arg name="cam_rate" default="10"/>
+
+  <!-- "/r1" or "" (topic prefix), "r1/" or "" (TF frame prefix) -->
+  <arg name="nsp" value="$(eval '/' + arg('robot_ns') if arg('robot_ns') else '')"/>
+  <arg name="fp" value="$(eval arg('robot_ns') + '/' if arg('robot_ns') else '')"/>
+
+  <!-- an empty ns is not allowed in roslaunch; "/" is the root -->
+  <group ns="$(eval arg('robot_ns') or '/')">
+    <param name="robot_description"
+           command="$(find xacro)/xacro $(arg robot_xacro) arm_yaml:=$(arg arm_yaml) cam_w:=$(arg cam_w) cam_h:=$(arg cam_h) cam_rate:=$(arg cam_rate) robot_ns:=$(arg robot_ns)"/>
+    <!-- base_link sits at wheel-axle height (0.045 m), so spawn slightly above that -->
+    <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" output="screen"
+          args="-urdf -param robot_description -model $(arg model_name) -x $(arg x) -y $(arg y) -z 0.06 -Y $(arg yaw)"/>
+
+    <!-- arm + gripper controllers (gazebo_ros_control plugin lives in the URDF, namespace <ns>/arm_ctrl) -->
+    <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load" ns="arm_ctrl"/>
+    <node name="arm_controller_spawner" pkg="controller_manager" type="spawner" ns="arm_ctrl" output="screen"
+          args="--timeout 120 joint_state_controller
+                joint1_position_controller joint2_position_controller joint3_position_controller
+                joint4_position_controller joint5_position_controller joint6_position_controller
+                finger_left_position_controller finger_right_position_controller"/>
+
+    <!-- merge: arm/finger states from the controllers, zeros for the (unsensed) wheels -->
+    <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
+      <rosparam param="source_list" subst_value="true">["$(arg nsp)/arm_ctrl/joint_states"]</rosparam>
+      <param name="rate" value="30"/>
+    </node>
+    <!-- Frames r1/base_link, r1/arm_link1 ... ROS 1 robot_state_publisher only knows tf_prefix
+         (frame_prefix is ROS 2). It is PRIVATE (~tf_prefix) so the Gazebo plugins, which search
+         <ns>/tf_prefix, do not see it: the xacro already prefixes their frames (r1/odom ...). -->
+    <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
+      <param name="publish_frequency" value="30"/>
+      <param name="tf_prefix" value="$(arg robot_ns)"/>
+    </node>
+  </group>
+</launch>

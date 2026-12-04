@@ -23,6 +23,7 @@ from std_srvs.srv import Empty, Trigger
 from tf.transformations import euler_from_quaternion, quaternion_from_euler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import robot_cfg  # noqa: E402
 from cube_selector import select_cube, wall_transfer_pose  # noqa: E402
 from frontier import pick_frontier, snap_to_clear_cell  # noqa: E402
 from map_obstacles import obstacle_circles  # noqa: E402
@@ -42,7 +43,9 @@ class Mission:
         cfg_path = rospy.get_param("~config")
         with open(cfg_path) as f:
             self.cfg = yaml.safe_load(f)
-        self.own_side = self.cfg["own_side"]
+        self.own_side = robot_cfg.own_side(self.cfg)
+        self.map_frame, self.base_frame = robot_cfg.map_frame(), robot_cfg.frame("base_link")
+        self.model = robot_cfg.model_name()
         self.wall_y = self.cfg["arena"]["wall_y"]
         # Obstacle circles for the risk term (from config until the map-based
         # obstacle extraction is implemented).
@@ -50,31 +53,31 @@ class Mission:
                            else max(o["size"]) / 2) for o in self.cfg["obstacles"]]
         self.map_obs_stamp = None      # map stamp the cached obstacle list was built from
         self.map_obs = None
-        self.target_pub = rospy.Publisher("/limo_cup/target_cube", String, queue_size=1, latch=True)
+        self.target_pub = rospy.Publisher("limo_cup/target_cube", String, queue_size=1, latch=True)
         self.cubes = []
         self.failures = {}
         self.score_log = []
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
-        rospy.Subscriber("/limo_cup/cubes", String, self._cubes_cb, queue_size=1)
+        rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
         self.map = None
         self.frontier_blacklist = []   # world (x, y) of frontier goals that failed
-        rospy.Subscriber("/map", OccupancyGrid, self._map_cb, queue_size=1)
+        rospy.Subscriber("map", OccupancyGrid, self._map_cb, queue_size=1)
         self.lcost = None   # local costmap, for the stall report
-        rospy.Subscriber("/move_base/local_costmap/costmap", OccupancyGrid,
+        rospy.Subscriber("move_base/local_costmap/costmap", OccupancyGrid,
                          lambda m: setattr(self, "lcost", m), queue_size=1)
         self.gcost = None   # global costmap, used to keep goals out of obstacle margins
-        rospy.Subscriber("/move_base/global_costmap/costmap", OccupancyGrid,
+        rospy.Subscriber("move_base/global_costmap/costmap", OccupancyGrid,
                          lambda m: setattr(self, "gcost", m), queue_size=1)
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
-        self.plan_srv = rospy.ServiceProxy("/move_base/make_plan", GetPlan)
-        self.clear_srv = rospy.ServiceProxy("/move_base/clear_costmaps", Empty)
+        self.plan_srv = rospy.ServiceProxy("move_base/make_plan", GetPlan)
+        self.clear_srv = rospy.ServiceProxy("move_base/clear_costmaps", Empty)
         # What the planner commanded during the current goal (for failure diagnostics).
         self.cmd_stats = {"n": 0, "max_lin": 0.0, "max_ang": 0.0, "min_lin": 0.0}
         self.last_cmd = (0.0, 0.0)
-        rospy.Subscriber("/cmd_vel", Twist, self._cmd_cb, queue_size=10)
+        rospy.Subscriber("cmd_vel", Twist, self._cmd_cb, queue_size=10)
         # Used ONLY by face(), while no move_base goal is active.
-        self.cmd_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
+        self.cmd_pub = rospy.Publisher("cmd_vel", Twist, queue_size=1)
         self.explore_reached = 0    # exploration goals actually reached
         self.explore_retries = 0
         self.explored_at = None     # sim time when exploration last ran out of frontiers
@@ -82,10 +85,10 @@ class Mission:
         self.patrol_pts = patrol_waypoints(a["half_width_x"], a["depth_per_side"],
                                            self.own_side, self.wall_y)
         self.patrol_idx = 0
-        self.pick_srv = rospy.ServiceProxy("/limo_cup/arm/pick", Trigger)
-        self.transfer_srv = rospy.ServiceProxy("/limo_cup/arm/transfer", Trigger)
-        self.stow_srv = rospy.ServiceProxy("/limo_cup/arm/stow", Trigger)
-        self.holding_srv = rospy.ServiceProxy("/limo_cup/arm/is_holding", Trigger)
+        self.pick_srv = rospy.ServiceProxy("limo_cup/arm/pick", Trigger)
+        self.transfer_srv = rospy.ServiceProxy("limo_cup/arm/transfer", Trigger)
+        self.stow_srv = rospy.ServiceProxy("limo_cup/arm/stow", Trigger)
+        self.holding_srv = rospy.ServiceProxy("limo_cup/arm/is_holding", Trigger)
 
     # -- helpers ---------------------------------------------------------
     def _cubes_cb(self, msg):
@@ -125,7 +128,7 @@ class Mission:
         return self.map_obs
 
     def robot_yaw(self):
-        t = self.tf.lookup_transform("map", "base_link", rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
         q = t.transform.rotation
         return euler_from_quaternion([q.x, q.y, q.z, q.w])[2]
 
@@ -216,7 +219,7 @@ class Mission:
         """Ask move_base's global planner whether a path to (gx, gy) exists."""
         def pose(x, y):
             p = PoseStamped()
-            p.header.frame_id = "map"
+            p.header.frame_id = self.map_frame
             p.pose.position.x, p.pose.position.y = x, y
             p.pose.orientation.w = 1.0
             return p
@@ -227,7 +230,7 @@ class Mission:
             return True   # planner service unavailable: don't block on the check
 
     def robot_xy(self):
-        t = self.tf.lookup_transform("map", "base_link", rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
         return (t.transform.translation.x, t.transform.translation.y)
 
     def cube_visible(self, cube_id):
@@ -239,7 +242,7 @@ class Mission:
         if face_first:
             self.face(x, y)
         goal = MoveBaseGoal()
-        goal.target_pose.header.frame_id = "map"
+        goal.target_pose.header.frame_id = self.map_frame
         goal.target_pose.header.stamp = rospy.Time.now()
         goal.target_pose.pose.position.x, goal.target_pose.pose.position.y = x, y
         goal.target_pose.pose.orientation = Quaternion(*quaternion_from_euler(0, 0, yaw))
@@ -316,12 +319,12 @@ class Mission:
         lines = []
         try:
             m = self.lcost
-            t = self.tf.lookup_transform(m.header.frame_id, "base_link", rospy.Time(0),
+            t = self.tf.lookup_transform(m.header.frame_id, self.base_frame, rospy.Time(0),
                                          rospy.Duration(1.0))
             q = t.transform.rotation
             pose = (t.transform.translation.x, t.transform.translation.y,
                     euler_from_quaternion([q.x, q.y, q.z, q.w])[2])
-            fp = parse_footprint(rospy.get_param("/move_base/local_costmap/footprint",
+            fp = parse_footprint(rospy.get_param("move_base/local_costmap/footprint",
                                                  DEFAULT_FOOTPRINT))
             pic, st = render(m.data, m.info.width, m.info.height, m.info.resolution,
                              (m.info.origin.position.x, m.info.origin.position.y), pose, fp)
@@ -335,9 +338,9 @@ class Mission:
             if GetModelState is None:
                 raise RuntimeError("gazebo_msgs not available")
             get = rospy.ServiceProxy("/gazebo/get_model_state", GetModelState)
-            r = get("limo", "world")
+            r = get(self.model, "world")
             if not r.success:
-                raise RuntimeError("no model named 'limo'")
+                raise RuntimeError("no model named '%s'" % self.model)
             p, tw, o = r.pose.position, r.twist, r.pose.orientation
             yaw = euler_from_quaternion([o.x, o.y, o.z, o.w])[2]
             true_pose = (p.x, p.y, yaw)
@@ -364,7 +367,7 @@ class Mission:
         rospy.logwarn("STALL REPORT\n" + "\n".join(lines))
 
     def _pose_in(self, frame):
-        t = self.tf.lookup_transform(frame, "base_link", rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
         q = t.transform.rotation
         return (t.transform.translation.x, t.transform.translation.y,
                 euler_from_quaternion([q.x, q.y, q.z, q.w])[2])

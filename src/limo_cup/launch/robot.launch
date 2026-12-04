@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<!-- Everything ONE robot runs (SLAM, move_base, perception, arm, mission), in its own namespace.
+     full.launch includes it once at the root; full_dual.launch includes it twice (r1, r2).
+     The nodes use relative topic names, so robot_ns:=r1 puts them all under /r1 with no remaps.
+
+       robot_ns    ""  -> /cmd_vel, /map, /move_base ... (single robot, old names)
+                   r1  -> /r1/cmd_vel, /r1/map, /r1/move_base ...
+       own_side    -1 / 1, or "" to use own_side from config/arena.yaml
+       model_name  Gazebo model name of this robot (must match the spawn)
+-->
+<launch>
+  <arg name="robot_ns" default=""/>
+  <arg name="own_side" default=""/>
+  <arg name="model_name" default="limo"/>
+  <arg name="map_frame" default="map"/>
+  <arg name="cube_source" default="camera"/>
+  <arg name="arm_backend" default="sim"/>
+  <arg name="fuse" default="true"/>
+
+  <!-- "r1/" or "" -->
+  <arg name="fp" value="$(eval arg('robot_ns') + '/' if arg('robot_ns') else '')"/>
+
+  <group ns="$(eval arg('robot_ns') or '/')">  <!-- "" is not a legal ns; "/" = root -->
+    <!-- read by scripts/robot_cfg.py in every node of this robot -->
+    <param name="frame_prefix" value="$(arg fp)"/>
+    <param name="map_frame" value="$(arg map_frame)"/>
+    <param name="model_name" value="$(arg model_name)"/>
+    <param name="own_side" type="int" value="$(arg own_side)" unless="$(eval arg('own_side') == '')"/>
+
+    <include file="$(find limo_cup)/launch/navigation.launch">
+      <arg name="map_frame" value="$(arg map_frame)"/>
+      <arg name="odom_frame" value="$(arg fp)odom"/>
+      <arg name="base_frame" value="$(arg fp)base_link"/>
+      <arg name="fuse" value="$(arg fuse)"/>
+    </include>
+
+    <include file="$(find limo_cup)/launch/mission.launch">
+      <arg name="cube_source" value="$(arg cube_source)"/>
+      <arg name="arm_backend" value="$(arg arm_backend)"/>
+    </include>
+  </group>
+</launch>

@@ -26,6 +26,7 @@ catkin_install_python(PROGRAMS
   scripts/arm_kinematics.py
   scripts/arm_demo.py
   scripts/mission_fsm.py
+  scripts/robot_cfg.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

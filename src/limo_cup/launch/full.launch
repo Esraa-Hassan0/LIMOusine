@@ -1,7 +1,11 @@
 <?xml version="1.0"?>
-<!-- One command: roslaunch limo_cup full.launch -->
+<!-- One robot, one command: roslaunch limo_cup full.launch   (two robots: full_dual.launch) -->
 <launch>
+  <arg name="cube_source" default="camera"/>
+  <arg name="arm_backend" default="sim"/>
   <include file="$(find limo_cup)/launch/sim.launch"/>
-  <include file="$(find limo_cup)/launch/navigation.launch"/>
-  <include file="$(find limo_cup)/launch/mission.launch"/>
+  <include file="$(find limo_cup)/launch/robot.launch">
+    <arg name="cube_source" value="$(arg cube_source)"/>
+    <arg name="arm_backend" value="$(arg arm_backend)"/>
+  </include>
 </launch>

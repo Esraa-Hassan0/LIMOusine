@@ -20,6 +20,10 @@ import rospy
 import yaml
 from gazebo_msgs.srv import GetModelState, GetWorldProperties
 from std_msgs.msg import String
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import robot_cfg  # noqa: E402
 
 
 def visible_cubes(cubes, robot_xy, max_range, own_side=None, wall_y=0.0):
@@ -46,15 +50,15 @@ def main():
     with open(rospy.get_param("~config")) as f:
         cfg = yaml.safe_load(f)
     names = {c["name"]: c["color"] for c in cfg["cubes"]}
-    own_side = cfg["own_side"]
+    own_side = robot_cfg.own_side(cfg)
     wall_y = cfg["arena"]["wall_y"]
     max_range = rospy.get_param("~range", 3.0)
-    robot = rospy.get_param("~robot_model", "limo")
+    robot = rospy.get_param("~robot_model", robot_cfg.model_name())
     rospy.wait_for_service("/gazebo/get_model_state")
     get = rospy.ServiceProxy("/gazebo/get_model_state", GetModelState)
     rospy.wait_for_service("/gazebo/get_world_properties")
     world = rospy.ServiceProxy("/gazebo/get_world_properties", GetWorldProperties)
-    pub = rospy.Publisher("/limo_cup/cubes", String, queue_size=1, latch=True)
+    pub = rospy.Publisher("limo_cup/cubes", String, queue_size=1, latch=True)
     rospy.logwarn("sim_cube_oracle: publishing cube positions from Gazebo ground truth "
                   "(simulation only, not perception)")
     rate = rospy.Rate(rospy.get_param("~rate", 5.0))

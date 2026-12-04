@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
-<!-- Gazebo arena + LIMO Cobot (LIMO Pro + myCobot 280 + gripper).
+<!-- Gazebo arena + ONE LIMO Cobot (LIMO Pro + myCobot 280 + gripper), old single-robot names
+     (/cmd_vel, /limo/scan, /arm_ctrl ...). Two robots: full_dual.launch.
      Self-contained: the robot is urdf/limo_cobot.xacro (primitive shapes, dimensions in
      config/arm.yaml). It does NOT need the limo_description package. -->
 <launch>
@@ -22,26 +23,16 @@
     <arg name="use_sim_time" value="true"/>
   </include>
 
-  <param name="robot_description"
-         command="$(find xacro)/xacro $(arg robot_xacro) arm_yaml:=$(arg arm_yaml) cam_w:=$(arg cam_w) cam_h:=$(arg cam_h) cam_rate:=$(arg cam_rate)"/>
-  <!-- base_link sits at wheel-axle height (0.045 m), so spawn slightly above that -->
-  <node name="spawn_limo" pkg="gazebo_ros" type="spawn_model" output="screen"
-        args="-urdf -param robot_description -model limo -x $(arg x) -y $(arg y) -z 0.06 -Y $(arg yaw)"/>
-
-  <!-- arm + gripper controllers (gazebo_ros_control plugin lives in the URDF, namespace /arm_ctrl) -->
-  <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load" ns="/arm_ctrl"/>
-  <node name="arm_controller_spawner" pkg="controller_manager" type="spawner" ns="/arm_ctrl" output="screen"
-        args="--timeout 120 joint_state_controller
-              joint1_position_controller joint2_position_controller joint3_position_controller
-              joint4_position_controller joint5_position_controller joint6_position_controller
-              finger_left_position_controller finger_right_position_controller"/>
-
-  <!-- merge: arm/finger states from the controllers, zeros for the (unsensed) wheels -->
-  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher">
-    <rosparam param="source_list">["/arm_ctrl/joint_states"]</rosparam>
-    <param name="rate" value="30"/>
-  </node>
-  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
-    <param name="publish_frequency" value="30"/>
-  </node>
+  <include file="$(find limo_cup)/launch/spawn_robot.launch">
+    <arg name="robot_ns" value=""/>
+    <arg name="model_name" value="limo"/>
+    <arg name="robot_xacro" value="$(arg robot_xacro)"/>
+    <arg name="arm_yaml" value="$(arg arm_yaml)"/>
+    <arg name="x" value="$(arg x)"/>
+    <arg name="y" value="$(arg y)"/>
+    <arg name="yaw" value="$(arg yaw)"/>
+    <arg name="cam_w" value="$(arg cam_w)"/>
+    <arg name="cam_h" value="$(arg cam_h)"/>
+    <arg name="cam_rate" value="$(arg cam_rate)"/>
+  </include>
 </launch>

@@ -35,6 +35,9 @@ def wall_points(half_width, wall_y, spacing=0.02, z=0.05, margin=0.3,
 
 def main():
     import rospy
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import robot_cfg
     import yaml
     from sensor_msgs.msg import PointCloud2
     from sensor_msgs import point_cloud2
@@ -47,11 +50,11 @@ def main():
                       map_x=rospy.get_param("~map_x", 0.0),
                       map_y=rospy.get_param("~map_y", 0.0),
                       map_yaw=rospy.get_param("~map_yaw", 0.0))
-    pub = rospy.Publisher("/limo_cup/virtual_wall", PointCloud2, queue_size=1)
+    pub = rospy.Publisher("limo_cup/virtual_wall", PointCloud2, queue_size=1)
     rate = rospy.Rate(rospy.get_param("~rate", 5.0))
     rospy.loginfo("virtual wall: %d points along y=%.2f", len(pts), arena["wall_y"])
     while not rospy.is_shutdown():
-        hdr = Header(stamp=rospy.Time.now(), frame_id="map")
+        hdr = Header(stamp=rospy.Time.now(), frame_id=robot_cfg.map_frame())
         pub.publish(point_cloud2.create_cloud_xyz32(hdr, pts))
         rate.sleep()
 

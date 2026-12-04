@@ -40,6 +40,7 @@ from tf.transformations import (euler_from_quaternion, inverse_matrix, quaternio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_kinematics import Arm  # noqa: E402
+import robot_cfg  # noqa: E402
 
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
 FINGERS = ["finger_left_joint", "finger_right_joint"]
@@ -64,11 +65,12 @@ class SimBackend:
         from gazebo_msgs.srv import GetLinkState, GetModelState, GetWorldProperties, SetModelState
         self.ModelState = ModelState
         self.cfg = cfg
+        self.model = robot_cfg.model_name()      # Gazebo model: limo, or limo_r1 / limo_r2
         self.L6 = cfg["arm"]["L6"]
         self.pubs = {}
         for j in JOINTS + FINGERS:
             name = j.replace("_joint", "")
-            topic = "/arm_ctrl/%s_position_controller/command" % name
+            topic = "arm_ctrl/%s_position_controller/command" % name
             self.pubs[j] = rospy.Publisher(topic, Float64, queue_size=1)
         t0 = rospy.Time.now()
         while not rospy.is_shutdown() and any(p.get_num_connections() == 0 for p in self.pubs.values()):
@@ -105,9 +107,9 @@ class SimBackend:
         return m
 
     def _link6(self, getter):
-        r = getter("limo::arm_link6", "world")
+        r = getter(self.model + "::arm_link6", "world")
         if not r.success:
-            raise RuntimeError("get_link_state limo::arm_link6: " + r.status_message)
+            raise RuntimeError("get_link_state %s::arm_link6: %s" % (self.model, r.status_message))
         return self._mat(r.link_state.pose)
 
     def tcp_world(self):
@@ -218,7 +220,8 @@ class ArmController:
             arena = yaml.safe_load(f)
         self.arena = arena
         self.cube_size = arena["cube_size"]
-        self.own_side = arena["own_side"]
+        self.own_side = robot_cfg.own_side(arena)
+        self.map_frame, self.base_frame = robot_cfg.map_frame(), robot_cfg.frame("base_link")
         self.wall_y = arena["arena"]["wall_y"]
         self.arm = Arm(self.cfg)
         self.dock = self.cfg["dock"]
@@ -237,9 +240,9 @@ class ArmController:
 
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
-        self.cmd_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
-        rospy.Subscriber("/limo_cup/cubes", String, self._cubes_cb, queue_size=1)
-        rospy.Subscriber("/limo_cup/target_cube", String, self._target_cb, queue_size=1)
+        self.cmd_pub = rospy.Publisher("cmd_vel", Twist, queue_size=1)
+        rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
+        rospy.Subscriber("limo_cup/target_cube", String, self._target_cb, queue_size=1)
 
         backend = rospy.get_param("~backend", "sim")
         self.backend = SimBackend(self.cfg) if backend == "sim" else MyCobotBackend(self.cfg)
@@ -247,12 +250,12 @@ class ArmController:
 
         if not self._go_stow():
             rospy.logwarn("[arm] could not reach the stow pose at start-up")
-        rospy.Service("/limo_cup/arm/pick", Trigger, self.srv_pick)
-        rospy.Service("/limo_cup/arm/transfer", Trigger, self.srv_transfer)
-        rospy.Service("/limo_cup/arm/stow", Trigger, self.srv_stow)
-        rospy.Service("/limo_cup/arm/is_holding", Trigger, self.srv_is_holding)
-        rospy.Service("/limo_cup/arm/open", Trigger, lambda _r: self._simple(self._open))
-        rospy.Service("/limo_cup/arm/close", Trigger, lambda _r: self._simple(self._close_on_cube))
+        rospy.Service("limo_cup/arm/pick", Trigger, self.srv_pick)
+        rospy.Service("limo_cup/arm/transfer", Trigger, self.srv_transfer)
+        rospy.Service("limo_cup/arm/stow", Trigger, self.srv_stow)
+        rospy.Service("limo_cup/arm/is_holding", Trigger, self.srv_is_holding)
+        rospy.Service("limo_cup/arm/open", Trigger, lambda _r: self._simple(self._open))
+        rospy.Service("limo_cup/arm/close", Trigger, lambda _r: self._simple(self._close_on_cube))
         rospy.loginfo("[arm] ready (stowed)")
 
     # -- inputs ---------------------------------------------------------------------
@@ -274,7 +277,7 @@ class ArmController:
 
     def robot_pose(self):
         try:
-            t = self.tf.lookup_transform("map", "base_link", rospy.Time(0), rospy.Duration(0.5))
+            t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(0.5))
         except Exception:
             return None
         q = t.transform.rotation

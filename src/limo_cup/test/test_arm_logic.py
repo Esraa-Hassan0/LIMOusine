@@ -68,7 +68,7 @@ class Rate:
 
 rospy.Rate = Rate
 rospy.Publisher = lambda topic, *a, **k: types.SimpleNamespace(
-    publish=lambda m: setattr(World, "cmd", (m.linear.x, m.angular.z)) if topic == "/cmd_vel" else None,
+    publish=lambda m: setattr(World, "cmd", (m.linear.x, m.angular.z)) if topic in ("/cmd_vel", "cmd_vel") else None,
     get_num_connections=lambda: 1)
 rospy.Subscriber = lambda *a, **k: None
 rospy.Service = lambda *a, **k: None
