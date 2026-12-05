@@ -16,6 +16,9 @@
   <arg name="cube_source" default="camera"/>
   <arg name="arm_backend" default="sim"/>
   <arg name="fuse" default="true"/>
+  <!-- run only one half in this terminal: navigation_dual.launch / mission_dual.launch -->
+  <arg name="run_nav" default="true"/>
+  <arg name="run_mission" default="true"/>
 
   <!-- "r1/" or "" -->
   <arg name="fp" value="$(eval arg('robot_ns') + '/' if arg('robot_ns') else '')"/>
@@ -27,14 +30,14 @@
     <param name="model_name" value="$(arg model_name)"/>
     <param name="own_side" type="int" value="$(arg own_side)" unless="$(eval arg('own_side') == '')"/>
 
-    <include file="$(find limo_cup)/launch/navigation.launch">
+    <include file="$(find limo_cup)/launch/navigation.launch" if="$(arg run_nav)">
       <arg name="map_frame" value="$(arg map_frame)"/>
       <arg name="odom_frame" value="$(arg fp)odom"/>
       <arg name="base_frame" value="$(arg fp)base_link"/>
       <arg name="fuse" value="$(arg fuse)"/>
     </include>
 
-    <include file="$(find limo_cup)/launch/mission.launch">
+    <include file="$(find limo_cup)/launch/mission.launch" if="$(arg run_mission)">
       <arg name="cube_source" value="$(arg cube_source)"/>
       <arg name="arm_backend" value="$(arg arm_backend)"/>
     </include>

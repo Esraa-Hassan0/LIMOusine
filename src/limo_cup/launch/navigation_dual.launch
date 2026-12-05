@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!-- SLAM + move_base for BOTH robots (r1, r2), no perception/arm/mission. Run after sim_dual.launch. -->
+<launch>
+  <arg name="fuse" default="true"/>
+
+  <include file="$(find limo_cup)/launch/robot.launch">
+    <arg name="robot_ns" value="r1"/>
+    <arg name="model_name" value="limo_r1"/>
+    <arg name="own_side" value="-1"/>
+    <arg name="fuse" value="$(arg fuse)"/>
+    <arg name="run_mission" value="false"/>
+  </include>
+
+  <include file="$(find limo_cup)/launch/robot.launch">
+    <arg name="robot_ns" value="r2"/>
+    <arg name="model_name" value="limo_r2"/>
+    <arg name="own_side" value="1"/>
+    <arg name="fuse" value="$(arg fuse)"/>
+    <arg name="run_mission" value="false"/>
+  </include>
+</launch>

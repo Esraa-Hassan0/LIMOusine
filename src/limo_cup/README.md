@@ -63,6 +63,15 @@ roslaunch limo_cup full_dual.launch cube_source:=oracle    # sim only: cubes fro
 roslaunch limo_cup full_dual.launch x:=-1.0 y:=-0.6       # r1 start pose; r2 starts at the mirror
 ```
 
+Or one layer per terminal, in this order (both robots in each):
+
+```bash
+roslaunch limo_cup sim_dual.launch                          # Gazebo + both robots spawned
+roslaunch limo_cup navigation_dual.launch                   # SLAM + move_base for r1 and r2
+roslaunch limo_cup mission_dual.launch                      # perception + arm + mission for r1 and r2
+roslaunch limo_cup mission_dual.launch cube_source:=oracle  # sim only
+```
+
 Same code for both robots, nothing duplicated. `launch/robot.launch` holds one robot's whole
 stack (navigation + mission) and is included once by `full.launch` and twice by `full_dual.launch`
 (`robot_ns:=r1` / `r2`). Every node uses **relative** topic names, so inside `/r1` they become
@@ -174,9 +183,11 @@ In words:
 | File | Role |
 |---|---|
 | `full.launch` | one robot: `sim.launch` + `robot.launch` |
-| `full_dual.launch` | two robots: Gazebo + (`spawn_robot.launch` + `robot.launch`) for `r1` and for `r2` at the mirror pose |
+| `full_dual.launch` | two robots: `sim_dual.launch` + `navigation_dual.launch` + `mission_dual.launch` |
+| `sim_dual.launch` | Gazebo + `spawn_robot.launch` for `r1` and for `r2` at the mirror pose |
+| `navigation_dual.launch` / `mission_dual.launch` | `robot.launch` for `r1` and `r2` with only the navigation / only the mission half (`run_nav`, `run_mission` args) |
 | `robot.launch` | one robot's stack in its namespace: `navigation.launch` + `mission.launch` |
-| `spawn_robot.launch` | spawns one robot (+ its controllers) in a namespace; used by `sim.launch` and `full_dual.launch` |
+| `spawn_robot.launch` | spawns one robot (+ its controllers) in a namespace; used by `sim.launch` and `sim_dual.launch` |
 | `sim.launch` | Gazebo arena, LIMO model, robot/joint state publishers |
 | `navigation.launch` | gmapping, odom fusion, virtual wall, move_base |
 | `mission.launch` | cube source, cube layer, arm controller, mission FSM |
@@ -313,3 +324,17 @@ assume (see section 6).
 | Robot does not move | move_base not ready, or DWA rejecting all paths | read the `STALL REPORT` in the mission log |
 | `/limo_cup/cubes` empty | detector sees nothing | check topics with `rostopic list`; use `cube_source:=oracle` to separate perception problems from navigation problems |
 | Old behaviour after copying a new tarball | stale `devel/` or old files | re-extract, `catkin_make`, `source devel/setup.bash` |
+
+## Regrip and cube choice
+
+- **Failed catch**: `arm/pick` retries the grasp inside the service (`gripper.regrip_attempts`, default 2),
+  re-aligning and re-planning from the latest cube position before each retry. Only when those are used
+  up does it fail and the mission's RECOVER/failure counter takes over.
+- **Dropped cube**: the arm checks the cube is still at the gripper whenever `arm/is_holding` is called and
+  at the start of `arm/transfer`. The mission polls it (1 Hz) on the way to the wall; if the cube is lost it
+  abandons the trip, counts a failure and re-selects (the cube is on the floor in view again). In simulation
+  trigger it with `rosservice call /r1/limo_cup/arm/drop` while the robot is carrying a cube.
+  The real-arm backend has no sensor yet and always reports "held".
+- **Colour priority**: score = points / (1 + `cube_dist_weight` * distance), default 0.15 (`config/arena.yaml`).
+  A far red now beats a near blue/green/yellow; between cubes of the same colour the nearer one still wins.
+  `0` = strictly highest colour first, `1` = the previous behaviour.

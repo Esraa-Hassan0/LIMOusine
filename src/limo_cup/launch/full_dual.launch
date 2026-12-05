@@ -6,13 +6,14 @@
 
        roslaunch limo_cup full_dual.launch
        roslaunch limo_cup full_dual.launch cube_source:=oracle gui:=false
+
+     Same thing in three terminals: sim_dual.launch, navigation_dual.launch, mission_dual.launch.
 -->
 <launch>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
   <arg name="gui" default="true"/>
   <arg name="cube_source" default="camera"/>
   <arg name="arm_backend" default="sim"/>
-  <!-- r1 start pose (same default as sim.launch); r2 gets the mirror -->
   <arg name="x" default="0.0"/>
   <arg name="y" default="-0.8"/>
   <arg name="yaw" default="0.0"/>
@@ -21,17 +22,9 @@
   <arg name="cam_h" default="480"/>
   <arg name="cam_rate" default="10"/>
 
-  <include file="$(find gazebo_ros)/launch/empty_world.launch">
-    <arg name="world_name" value="$(arg world)"/>
+  <include file="$(find limo_cup)/launch/sim_dual.launch">
+    <arg name="world" value="$(arg world)"/>
     <arg name="gui" value="$(arg gui)"/>
-    <arg name="paused" value="false"/>
-    <arg name="use_sim_time" value="true"/>
-  </include>
-
-  <!-- ===== robot 1: y < 0 ===== -->
-  <include file="$(find limo_cup)/launch/spawn_robot.launch">
-    <arg name="robot_ns" value="r1"/>
-    <arg name="model_name" value="limo_r1"/>
     <arg name="x" value="$(arg x)"/>
     <arg name="y" value="$(arg y)"/>
     <arg name="yaw" value="$(arg yaw)"/>
@@ -39,29 +32,8 @@
     <arg name="cam_h" value="$(arg cam_h)"/>
     <arg name="cam_rate" value="$(arg cam_rate)"/>
   </include>
-  <include file="$(find limo_cup)/launch/robot.launch">
-    <arg name="robot_ns" value="r1"/>
-    <arg name="model_name" value="limo_r1"/>
-    <arg name="own_side" value="-1"/>
-    <arg name="cube_source" value="$(arg cube_source)"/>
-    <arg name="arm_backend" value="$(arg arm_backend)"/>
-  </include>
-
-  <!-- ===== robot 2: y > 0, mirror of robot 1 ===== -->
-  <include file="$(find limo_cup)/launch/spawn_robot.launch">
-    <arg name="robot_ns" value="r2"/>
-    <arg name="model_name" value="limo_r2"/>
-    <arg name="x" value="$(eval -float(arg('x')))"/>
-    <arg name="y" value="$(eval -float(arg('y')))"/>
-    <arg name="yaw" value="$(eval float(arg('yaw')) + 3.141592653589793)"/>
-    <arg name="cam_w" value="$(arg cam_w)"/>
-    <arg name="cam_h" value="$(arg cam_h)"/>
-    <arg name="cam_rate" value="$(arg cam_rate)"/>
-  </include>
-  <include file="$(find limo_cup)/launch/robot.launch">
-    <arg name="robot_ns" value="r2"/>
-    <arg name="model_name" value="limo_r2"/>
-    <arg name="own_side" value="1"/>
+  <include file="$(find limo_cup)/launch/navigation_dual.launch"/>
+  <include file="$(find limo_cup)/launch/mission_dual.launch">
     <arg name="cube_source" value="$(arg cube_source)"/>
     <arg name="arm_backend" value="$(arg arm_backend)"/>
   </include>
