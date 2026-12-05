@@ -166,6 +166,16 @@ class SimBackend:
             self.hold_timer.shutdown()
             self.hold_timer = None
 
+    def still_held(self):
+        """True while the held cube is still at the gripper (False once it was dropped/lost)."""
+        if self.hold_name is None:
+            return False
+        r = self.get_model(self.hold_name, "world")
+        if not r.success:
+            return False
+        p = np.array([r.pose.position.x, r.pose.position.y, r.pose.position.z])
+        return float(np.linalg.norm(p - self.tcp_world())) < 2.0 * self.cfg["sim"]["attach_dist"]
+
 
 class MyCobotBackend:
     """Real myCobot 280 through pymycobot. UNTESTED - read config/arm.yaml `real` first."""
@@ -201,6 +211,9 @@ class MyCobotBackend:
 
     def detach(self):
         pass
+
+    def still_held(self):
+        return True               # no sensor yet (could read the gripper value), assume held
 
     def model_xy(self, name):
         return None
@@ -255,6 +268,8 @@ class ArmController:
         rospy.Service("limo_cup/arm/transfer", Trigger, self.srv_transfer)
         rospy.Service("limo_cup/arm/stow", Trigger, self.srv_stow)
         rospy.Service("limo_cup/arm/is_holding", Trigger, self.srv_is_holding)
+        # TEST ONLY: let go of the cube mid-carry, to exercise the regrip path in simulation
+        rospy.Service("limo_cup/arm/drop", Trigger, lambda _r: self._simple(self.backend.detach))
         rospy.Service("limo_cup/arm/open", Trigger, lambda _r: self._simple(self._open))
         rospy.Service("limo_cup/arm/close", Trigger, lambda _r: self._simple(self._close_on_cube))
         rospy.loginfo("[arm] ready (stowed)")
@@ -466,12 +481,35 @@ class ArmController:
             ok = self._go_stow()
         return TriggerResponse(success=ok, message="stowed" if ok else "no stow solution")
 
+    def _check_held(self):
+        """Caller holds the lock. If the cube is no longer in the gripper, forget it."""
+        if self.holding and not self.backend.still_held():
+            rospy.logwarn("[arm] lost %s (dropped while carrying)", self.held_target)
+            self.backend.detach()
+            self.holding, self.held_model, self.held_target = False, None, None
+            self._go_stow()                               # fingers back to the empty stow width
+        return self.holding
+
     def srv_is_holding(self, _req):
         with self.lock:
-            holding = self.holding
+            holding = self._check_held()
             target = self.held_target
         return TriggerResponse(success=holding,
                                message="holding %s" % target if holding else "not holding")
+
+    def _plan_pick(self):
+        """Pick plan for the target cube from the current robot/cube poses, or None."""
+        pose, cxy = self.robot_pose(), self.target_xy()
+        if pose is None or cxy is None:
+            return None
+        x, y, yaw = pose
+        dx, dy = cxy[0] - x, cxy[1] - y
+        bxy = (math.cos(yaw) * dx + math.sin(yaw) * dy, -math.sin(yaw) * dx + math.cos(yaw) * dy)
+        plan = self.arm.pick_plan(bxy, self.cube_size)
+        if plan is not None:
+            rospy.loginfo("[arm] pick %s: cube at (%.3f, %.3f) in base_link, tool pitch %.0f deg",
+                          self.target_id, bxy[0], bxy[1], math.degrees(plan["pitch"]))
+        return plan
 
     def srv_pick(self, _req):
         with self.lock:
@@ -489,28 +527,31 @@ class ArmController:
                 return self._fail("no target cube known", stow=False)
             if not self._servo_cube():
                 return self._fail("could not align to cube %s" % tid)
-            pose, cxy = self.robot_pose(), self.target_xy()
-            if pose is None:
-                return self._fail("no robot pose")
-            x, y, yaw = pose
-            dx, dy = cxy[0] - x, cxy[1] - y
-            bxy = (math.cos(yaw) * dx + math.sin(yaw) * dy, -math.sin(yaw) * dx + math.cos(yaw) * dy)
-            plan = self.arm.pick_plan(bxy, self.cube_size)
+            plan = self._plan_pick()
             if plan is None:
-                return self._fail("cube at (%.2f, %.2f) in base_link is out of the arm's reach" % bxy)
-            rospy.loginfo("[arm] pick %s: cube at (%.3f, %.3f) in base_link, tool pitch %.0f deg",
-                          tid, bxy[0], bxy[1], math.degrees(plan["pitch"]))
+                return self._fail("no robot pose, or cube %s is out of the arm's reach" % tid)
+            model = None
             try:
-                self._open()
-                self._move(self._q6(plan["q_hover"]))
-                self._path(plan["up"])
-                self._path(plan["down"], speed=0.5)
-                self._close_on_cube()
-                rospy.sleep(0.4)
-                model = self.backend.attach_nearest()
-                if model is None:
+                for attempt in range(1 + int(self.grip.get("regrip_attempts", 2))):
+                    if attempt:      # missed: the cube may have been nudged, so re-align and re-plan
+                        rospy.logwarn("[arm] regrip %d on %s", attempt, tid)
+                        if not self._servo_cube():
+                            return self._fail("could not re-align to cube %s for a regrip" % tid)
+                        plan = self._plan_pick()
+                        if plan is None:
+                            return self._fail("cube %s is out of reach after re-aligning" % tid)
+                    self._open()
+                    self._move(self._q6(plan["q_hover"]))
+                    self._path(plan["up"])
+                    self._path(plan["down"], speed=0.5)
+                    self._close_on_cube()
+                    rospy.sleep(0.4)
+                    model = self.backend.attach_nearest()
+                    if model is not None:
+                        break
                     self.backend.detach()
                     self._path(plan["down"][::-1])
+                if model is None:
                     return self._fail("nothing between the fingers after closing (missed %s)" % tid)
                 self._path(plan["down"][::-1], speed=0.6)
                 self._path(plan["up"][::-1])
@@ -523,7 +564,7 @@ class ArmController:
 
     def srv_transfer(self, _req):
         with self.lock:
-            if not self.holding:
+            if not self._check_held():
                 return self._fail("transfer requested but no cube is held", stow=False)
             if not self._dock_wall():
                 return self._fail("could not dock to the wall")

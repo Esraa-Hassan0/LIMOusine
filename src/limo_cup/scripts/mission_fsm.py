@@ -24,7 +24,7 @@ from tf.transformations import euler_from_quaternion, quaternion_from_euler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import robot_cfg  # noqa: E402
-from cube_selector import select_cube, wall_transfer_pose  # noqa: E402
+from cube_selector import DIST_WEIGHT, select_cube, wall_transfer_pose  # noqa: E402
 from frontier import pick_frontier, snap_to_clear_cell  # noqa: E402
 from map_obstacles import obstacle_circles  # noqa: E402
 from nav_utils import (stall_action, nearest_in_robot_frame, clear_circle,  # noqa: E402
@@ -89,6 +89,7 @@ class Mission:
         self.transfer_srv = rospy.ServiceProxy("limo_cup/arm/transfer", Trigger)
         self.stow_srv = rospy.ServiceProxy("limo_cup/arm/stow", Trigger)
         self.holding_srv = rospy.ServiceProxy("limo_cup/arm/is_holding", Trigger)
+        self._held_check_t = 0.0
 
     # -- helpers ---------------------------------------------------------
     def _cubes_cb(self, msg):
@@ -232,6 +233,17 @@ class Mission:
     def robot_xy(self):
         t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
         return (t.transform.translation.x, t.transform.translation.y)
+
+    def lost_cube(self):
+        """True once the arm says the cube fell out of the gripper (asked at most once a second)."""
+        now = rospy.Time.now().to_sec()
+        if now - self._held_check_t < 1.0:
+            return False
+        self._held_check_t = now
+        try:
+            return not self.holding_srv().success
+        except rospy.ServiceException:
+            return False
 
     def cube_visible(self, cube_id):
         return any(c["id"] == cube_id for c in self.cubes)
@@ -503,7 +515,8 @@ class Mission:
             if state == "SELECT":
                 cube = select_cube(self.cubes, self.robot_xy(), self.own_side,
                                    self.current_obstacles(), self.failures, self.wall_y,
-                                   self.cfg["max_grasp_retries"] + 1)
+                                   self.cfg["max_grasp_retries"] + 1,
+                                   dist_weight=self.cfg.get("cube_dist_weight", DIST_WEIGHT))
                 self.target_pub.publish(String(data=cube["id"] if cube else ""))
                 if cube is None:
                     state = "EXPLORE"
@@ -578,7 +591,9 @@ class Mission:
                                                self.wall_y, self.cfg["wall_standoff"])
                 # Close enough is enough (DWA dithers inside the wall's inflation band); then
                 # square up to the wall, which the transfer needs.
-                ok = self.goto(x, y, yaw, reach_dist=0.15)
+                # stop_when: if the cube drops on the way, abandon the trip -> RECOVER -> SELECT
+                # (the cube lies on the floor in view again and is picked up like any other).
+                ok = self.goto(x, y, yaw, reach_dist=0.15, stop_when=self.lost_cube)
                 if ok:
                     self.face(x, self.wall_y, trigger=0.15, tol=0.15)
                 state = "TRANSFER" if ok else "RECOVER"

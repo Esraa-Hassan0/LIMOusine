@@ -49,6 +49,9 @@ cube_standoff: 0.30     # base_link-to-cube distance at the end of navigation; p
                         # dock.cube_r_des (arm.yaml). The arm fine-aligns after navigation.
 inflation_penalty_dist: 0.35   # cubes closer than this to an obstacle are "risky"
 max_grasp_retries: 2
+# Cube choice: score = points / (1 + cube_dist_weight * distance). Small = high-scoring colours win
+# even when far; 0 = always the highest colour in view; 1 = old behaviour (nearby cubes win).
+cube_dist_weight: 0.15
 # Exploration goals are moved to the nearest cell whose global-costmap cost is <= this
 # (0..100 scale). 35 ~ 0.28 m from an obstacle surface; lower = keeps further away.
 goal_max_cost: 35
