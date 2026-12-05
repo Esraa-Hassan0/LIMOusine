@@ -100,6 +100,75 @@ def patrol_waypoints(half_width_x, depth_per_side, own_side, wall_y, margin=0.55
     ]
 
 
+def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.16, half_y=0.11):
+    """Return (max_cell_cost, mean_cell_cost) across the robot footprint outline."""
+    ox, oy = origin_xy
+    h, w = cost.shape
+    c, s = math.cos(pyaw), math.sin(pyaw)
+    pts = (
+        (0.0, 0.0),
+        (half_x, half_y), (half_x, -half_y), (-half_x, half_y), (-half_x, -half_y),
+        (half_x, 0.0), (-half_x, 0.0), (0.0, half_y), (0.0, -half_y),
+    )
+    vals = []
+    for lx, ly in pts:
+        wx = px + c * lx - s * ly
+        wy = py + s * lx + c * ly
+        ci = int((wx - ox) / resolution)
+        ri = int((wy - oy) / resolution)
+        if 0 <= ri < h and 0 <= ci < w:
+            v = int(cost[ri, ci])
+            vals.append(99 if v < 0 else v)
+        else:
+            vals.append(100)
+    return max(vals), sum(vals) / len(vals)
+
+
+def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
+    """Choose a short recovery (vx, wz) that maximizes clearance from lethal costmap cells."""
+    init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6, thresh=100)
+    init_clear = 0.6 if init_clear is None else init_clear
+    cands = (
+        (0.18, 0.0),
+        (-0.18, 0.0),
+        (0.16, 0.90),
+        (0.16, -0.90),
+        (-0.16, 0.90),
+        (-0.16, -0.90),
+        (0.0, 1.10),
+        (0.0, -1.10),
+    )
+    best_score = -1e9
+    best_cmd = (-0.16, 0.0)
+    dt = dur / 5.0
+    for vx, wz in cands:
+        px, py, pyaw = x, y, yaw
+        mid_max = 0
+        for step in range(5):
+            pyaw += wz * dt
+            px += vx * math.cos(pyaw) * dt
+            py += vx * math.sin(pyaw) * dt
+            sm, _ = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
+            if step < 4:
+                mid_max = max(mid_max, sm)
+        end_max, end_mean = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
+        end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6, thresh=100)
+        end_clear = 0.6 if end_clear is None else end_clear
+        score = (
+            16.0 * (end_clear - init_clear)
+            + 6.0 * end_clear
+            - 0.08 * end_max
+            - 0.04 * end_mean
+            - 0.015 * mid_max
+            + (0.06 if vx > 0 else 0.0)
+            - (0.25 if vx == 0 else 0.0)
+        )
+        if score > best_score:
+            best_score = score
+            best_cmd = (vx, wz)
+    return best_cmd
+
+
 if __name__ == "__main__":
     here = (0.0, -0.8, 0.0)
     assert stall_action(here, (0.0, -0.78, 0.02), cleared=False) == "clear"
@@ -149,3 +218,14 @@ if __name__ == "__main__":
     pts_pos = patrol_waypoints(2.0, 2.5, own_side=1, wall_y=0.0, margin=0.55)
     assert all(0.55 <= y <= 1.95 for _, y in pts_pos), pts_pos
     print("patrol_waypoints ok")
+    # Escape helper: hugging south wall on right -> steer away from wall (move y up)
+    cw = np.zeros((40, 40), dtype=np.int16)
+    cw[:12, :] = 100  # south wall up to y = 1.2
+    vx, wz = best_escape_twist(cw, 0.1, (0, 0), 2.0, 1.26, 0.0)
+    assert (vx > 0 and wz > 0) or (vx < 0 and wz < 0), (vx, wz)
+    # Obstacle straight ahead -> back away (vx < 0)
+    ca = np.zeros((40, 40), dtype=np.int16)
+    ca[18:23, 21:24] = 100
+    vx2, wz2 = best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0)
+    assert vx2 < 0, (vx2, wz2)
+    print("best_escape_twist ok")

@@ -50,7 +50,7 @@ arm:
     joint4: [-2.88, 2.88]
     joint5: [-2.70, 2.70]
     joint6: [-3.05, 3.05]
-  max_joint_speed: 1.2   # rad/s used for interpolation (sim)
+  max_joint_speed: 1.8   # rad/s used for interpolation (sim)
 
 # ---- gripper (parallel, symmetric fingers; opening = distance between finger pads) ----
 gripper:
@@ -61,7 +61,7 @@ gripper:
   finger_depth: 0.016
   close_margin: 0.001    # close to cube_size - margin (soft pinch, never crush)
   stow_width: 0.030
-  move_speed: 0.03       # simulated finger motion speed (m/s)
+  move_speed: 0.045      # simulated finger motion speed (m/s)
 
 # ---- task poses, all as tool-tip targets relative to the SHOULDER axis (r forward, z up) ----
 poses:
@@ -72,25 +72,30 @@ poses:
   carry_z_above_ground: 0.20
   wall_clear_z: 0.15     # cube centre height while crossing the wall (wall is 0.10 m)
   drop_z: 0.06           # cube centre height when released
-  drop_beyond_wall: 0.09 # tip distance past the wall centre line at release (clears 5 cm wall)
+  drop_beyond_wall: 0.06 # arm-frame reach past the wall line at release (+0.03 m arm mount = ~8 cm real). Smaller =
+                         # the transfer works from farther away: window is 0.17-0.28 m instead of 0.17-0.24 m
   tool_pitch_candidates_deg: [180, 165, 150, 135, 120, 105, 90]   # 180 = pointing straight down
 
 # ---- approach and docking (used by pick / transfer) ----
 dock:
-  cube_r_des: 0.2312      # fingertips-to-cube distance wanted before grasping
-  cube_r_tol: 0.03
-  wall_dist: 0.23        # base_link centre to wall centre line while transferring (nose ~4 cm from the wall)
-  wall_dist_tol: 0.01
-  yaw_tol: 0.04
-  creep_speed: 0.05
-  max_reverse: 0.15
-  turn_speed: 3
+  cube_r_des: 0.21        # fingertips-to-cube distance wanted before grasping
+  cube_r_tol: 0.025
+  wall_dist: 0.235       # target base_link-to-wall-line distance (nose ~7 cm from the wall line)
+  wall_dist_tol: 0.015   # stop creeping inside this band around wall_dist
+  wall_dist_min: 0.20    # never accept closer than this (chassis nose is at 0.161, wall face at 0.025)
+  wall_dist_max: 0.27    # farthest distance at which transfer_plan() still has a solution (checked in code too)
+  yaw_tol: 0.10          # rad (~6 deg). 0.05 was inside the pose noise and caused 30 s timeouts
+  yaw_tol_final: 0.15    # rad: accept this when the dist is already in [min, max] (docking must not dither)
+  creep_speed: 0.08
+  creep_min: 0.06        # slowest forward command that still moves the skid-steer base (deadband)
+  max_reverse: 0.30
+  turn_speed: 1.2
 
 # ---- simulation helper ----
 sim:
   grasp_assist: true     # hold the cube rigidly to the gripper after closing (Gazebo only)
   assist_hz: 50.0
-  attach_dist: 0.05      # cube must be this close to the TCP to count as grasped
+  attach_dist: 0.065     # cube must be this close to the TCP to count as grasped
 
 # ---- real arm (pymycobot). Verify every value before powering the arm on the robot ----
 real:

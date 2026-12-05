@@ -379,12 +379,12 @@ class ArmController:
             r = math.hypot(bx - mx, by)
             bearing = math.atan2(by, bx - mx)
             err = r - d["cube_r_des"]
-            if abs(err) <= d["cube_r_tol"] and abs(bearing) < 0.25 and bx > 0:
+            if abs(err) <= d["cube_r_tol"] and abs(bearing) < 0.08 and bx > 0:
                 self._stop()
                 return True
-            if abs(bearing) > 0.12 or bx <= 0:
-                w = clip(1.5 * bearing, -d["turn_speed"], d["turn_speed"])
-                self._drive(0.0, w if abs(w) > 0.12 else math.copysign(0.12, w))
+            if abs(bearing) > 0.08 or bx <= 0:
+                w = clip(2.0 * bearing, -d["turn_speed"], d["turn_speed"])
+                self._drive(0.0, w if abs(w) >= 0.45 else math.copysign(0.45, w))
             else:
                 v = clip(1.5 * err, -d["creep_speed"], d["creep_speed"])
                 if v < 0:
@@ -393,7 +393,7 @@ class ArmController:
                         self._stop()
                         rospy.logwarn("[arm] cube too close and reverse budget used up")
                         return False
-                self._drive(v, clip(0.8 * bearing, -0.2, 0.2))
+                self._drive(v, clip(1.2 * bearing, -0.30, 0.30))
             rate.sleep()
         self._stop()
         return False
@@ -401,12 +401,26 @@ class ArmController:
     def _wall_dist(self, pose):
         return (self.wall_y - pose[1]) * (-self.own_side)
 
-    def _dock_wall(self, timeout=30.0):
-        """Square up to the wall and creep to dock.wall_dist (base_link to the wall centre line).
-        Never lets the chassis nose get within 0.17 m of that line (nose is at 0.161 m)."""
+    def _dock_wall(self, timeout=25.0):
+        """Square up to the wall and stop anywhere inside the window where the arm can reach over it.
+
+        The window is [wall_dist_min + 0.01, wall_dist + wall_dist_tol] (base_link to the wall line).
+        Rules that keep this from dithering or touching the wall:
+          * never spin in place closer than SAFE_SPIN (the chassis corners sweep 0.194 m, the wall
+            face is 0.025 m from its line): back straight out first, then turn;
+          * forward creep never drops below `creep_min` (the skid-steer deadband), and a creep
+            that makes no progress is boosted instead of being mistaken for a docked state;
+          * the yaw tolerance is wide (the map-frame yaw is only good to a few degrees) and is
+            widened again at the very end, because a transfer from 8 degrees off still works."""
         d = self.dock
         yaw_goal = math.pi / 2 if self.own_side < 0 else -math.pi / 2
+        dmin, dmax = d["wall_dist_min"], d["wall_dist_max"]
+        lo, hi = dmin + 0.01, d["wall_dist"] + d["wall_dist_tol"]
+        SAFE_SPIN = 0.30
+        v_min, v_max = d.get("creep_min", 0.06), 0.12
         t0, rate, reversed_d = rospy.Time.now(), rospy.Rate(20), 0.0
+        prog_t, prog_d, boost = None, None, 0.0
+        dist, yerr = None, None
         while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < timeout:
             pose = self.robot_pose()
             if pose is None:
@@ -415,33 +429,57 @@ class ArmController:
                 continue
             dist = self._wall_dist(pose)
             yerr = wrap(yaw_goal - pose[2])
-            derr = dist - d["wall_dist"]
-            if abs(yerr) <= d["yaw_tol"] and abs(derr) <= d["wall_dist_tol"]:
-                self._stop()
-                return True
-            if dist < 0.17:
-                self._stop()
-                rospy.logerr("[arm] only %.2f m from the wall line - refusing to move closer", dist)
-                return False
-            if dist > d["wall_dist"] + 0.45:
+            if dist > dmax + 0.45:
                 self._stop()
                 rospy.logerr("[arm] %.2f m from the wall: too far to dock blindly", dist)
                 return False
-            if abs(yerr) > 0.10 and dist >= 0.26:
-                self._drive(0.0, clip(1.5 * yerr, -d["turn_speed"], d["turn_speed"]))
+            yaw_ok = abs(yerr) <= d["yaw_tol"]
+            if lo <= dist <= hi and yaw_ok:
+                self._stop()
+                rospy.loginfo("[arm] docked at %.3f m, yaw error %.1f deg", dist, math.degrees(yerr))
+                return True
+            if dist < lo:
+                # too close: reverse straight (heading hold only), never rotate here
+                reversed_d += 0.08 * 0.05
+                if reversed_d > d["max_reverse"]:
+                    self._stop()
+                    rospy.logwarn("[arm] reverse budget used up at %.3f m from the wall", dist)
+                    break
+                self._drive(-0.08, clip(1.5 * yerr, -0.25, 0.25))
+                prog_t = None
+            elif not yaw_ok and dist < SAFE_SPIN:
+                # need to turn but too close to the wall to swing the corners: back out first
+                reversed_d += 0.08 * 0.05
+                if reversed_d > d["max_reverse"]:
+                    self._stop()
+                    rospy.logwarn("[arm] cannot back out far enough to turn (%.3f m)", dist)
+                    break
+                self._drive(-0.08, clip(1.2 * yerr, -0.25, 0.25))
+                prog_t = None
+            elif not yaw_ok:
+                w = clip(1.8 * yerr, -d["turn_speed"], d["turn_speed"])
+                self._drive(0.0, w if abs(w) >= 0.40 else math.copysign(0.40, yerr))
+                prog_t = None
             else:
-                v = 0.0
-                if derr > d["wall_dist_tol"]:
-                    v = clip(1.2 * derr, 0.02, 0.10)
-                elif derr < -d["wall_dist_tol"]:
-                    v = -d["creep_speed"]
-                    reversed_d += d["creep_speed"] * 0.05
-                    if reversed_d > d["max_reverse"]:
-                        self._stop()
-                        return False
-                self._drive(v, clip(2.0 * yerr, -0.3, 0.3))
+                # yaw is fine and dist > hi: creep forward with heading hold
+                now = rospy.Time.now()
+                if prog_t is None or abs(dist - prog_d) >= 0.01:
+                    prog_t, prog_d = now, dist
+                elif (now - prog_t).to_sec() >= 1.2:
+                    boost = min(boost + 0.03, 0.10)      # not moving: deadband or light contact
+                    prog_t, prog_d = now, dist
+                v = clip(1.2 * (dist - d["wall_dist"]), v_min, v_max) + boost
+                self._drive(min(v, 0.20), clip(1.5 * yerr, -0.30, 0.30))
             rate.sleep()
         self._stop()
+        if dist is not None and lo - 0.01 <= dist <= dmax and yerr is not None \
+                and abs(yerr) <= d.get("yaw_tol_final", d["yaw_tol"]):
+            rospy.logwarn("[arm] dock timeout, but %.3f m / %.1f deg is inside the reach window: going on",
+                          dist, math.degrees(yerr))
+            return True
+        rospy.logwarn("[arm] dock failed: dist=%s yaw_err=%s deg",
+                      "n/a" if dist is None else "%.3f" % dist,
+                      "n/a" if yerr is None else "%.1f" % math.degrees(yerr))
         return False
 
     # -- services -------------------------------------------------------------------
@@ -506,7 +544,7 @@ class ArmController:
                 self._path(plan["up"])
                 self._path(plan["down"], speed=0.5)
                 self._close_on_cube()
-                rospy.sleep(0.4)
+                rospy.sleep(0.1)
                 model = self.backend.attach_nearest()
                 if model is None:
                     self.backend.detach()
@@ -549,6 +587,8 @@ class ArmController:
             except Exception as e:
                 return self._fail("transfer failed: %s" % e)
             ok, note = self._verify_transferred(model)
+            if not ok:
+                rospy.logwarn("[arm] transfer NOT counted: %s (dock distance was %.3f m)", note, dist)
             return TriggerResponse(success=ok, message=note)
 
     def _verify_transferred(self, model):
