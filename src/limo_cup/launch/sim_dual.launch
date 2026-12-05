@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<!-- Gazebo arena + BOTH robots spawned (no navigation, no mission), for running each layer in its
+     own terminal, in this order:
+       roslaunch limo_cup sim_dual.launch
+       roslaunch limo_cup navigation_dual.launch
+       roslaunch limo_cup mission_dual.launch
+     r1 (Gazebo model limo_r1) starts at (x, y, yaw) in y < 0; r2 (limo_r2) at the mirror pose
+     (-x, -y, yaw + pi). full_dual.launch = this + both robots' navigation and mission. -->
+<launch>
+  <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
+  <arg name="gui" default="true"/>
+  <arg name="x" default="0.0"/>
+  <arg name="y" default="-0.8"/>
+  <arg name="yaw" default="0.0"/>
+  <!-- lower these on a slow machine (software rendering): cam_w:=320 cam_h:=240 cam_rate:=5 -->
+  <arg name="cam_w" default="640"/>
+  <arg name="cam_h" default="480"/>
+  <arg name="cam_rate" default="10"/>
+
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name" value="$(arg world)"/>
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="paused" value="false"/>
+    <arg name="use_sim_time" value="true"/>
+  </include>
+
+  <!-- ===== robot 1: y < 0 ===== -->
+  <include file="$(find limo_cup)/launch/spawn_robot.launch">
+    <arg name="robot_ns" value="r1"/>
+    <arg name="model_name" value="limo_r1"/>
+    <arg name="x" value="$(arg x)"/>
+    <arg name="y" value="$(arg y)"/>
+    <arg name="yaw" value="$(arg yaw)"/>
+    <arg name="cam_w" value="$(arg cam_w)"/>
+    <arg name="cam_h" value="$(arg cam_h)"/>
+    <arg name="cam_rate" value="$(arg cam_rate)"/>
+  </include>
+
+  <!-- ===== robot 2: y > 0, mirror of robot 1 ===== -->
+  <include file="$(find limo_cup)/launch/spawn_robot.launch">
+    <arg name="robot_ns" value="r2"/>
+    <arg name="model_name" value="limo_r2"/>
+    <arg name="x" value="$(eval -float(arg('x')))"/>
+    <arg name="y" value="$(eval -float(arg('y')))"/>
+    <arg name="yaw" value="$(eval float(arg('yaw')) + 3.141592653589793)"/>
+    <arg name="cam_w" value="$(arg cam_w)"/>
+    <arg name="cam_h" value="$(arg cam_h)"/>
+    <arg name="cam_rate" value="$(arg cam_rate)"/>
+  </include>
+</launch>

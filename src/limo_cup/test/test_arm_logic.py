@@ -112,6 +112,7 @@ class FakeBackend:
         self.q = [0.0] * 6
         self.fq = 0.0
         self.held = False
+        self.misses = 0                     # next N attach_nearest() calls find nothing (failed catch)
 
     def command_arm(self, q6):
         self.q = list(q6)
@@ -131,7 +132,13 @@ class FakeBackend:
         return (x + math.cos(yaw) * bx - math.sin(yaw) * by,
                 y + math.sin(yaw) * bx + math.cos(yaw) * by, bz)
 
+    def still_held(self):
+        return self.held
+
     def attach_nearest(self):
+        if self.misses > 0:
+            self.misses -= 1
+            return None
         t = self.tcp_map()
         c = World.cube
         d = math.dist(t, (c["x"], c["y"], c["z"]))
@@ -186,6 +193,24 @@ def run(offset, label):
           % (label, World.attach_dist * 1e3, past, tuple(round(v, 3) for v in World.robot), World.min_cross_z))
 
 
+def run_regrip():
+    """A failed catch is retried inside the pick; a cube dropped while carrying is noticed."""
+    World.robot = [0.0, -0.40, 0.0]
+    World.cube.update(x=0.25, y=-0.40, z=0.02)
+    c = build()
+    c.backend.misses = 2                              # two failed catches, the third works
+    r = c.srv_pick(None)
+    assert r.success and c.holding, ("regrip", r.message)
+    c.backend.held = False                            # slips out of the gripper while driving
+    assert not c.srv_is_holding(None).success and not c.holding
+    assert not c.srv_transfer(None).success           # nothing to transfer, fails cleanly
+    World.cube.update(x=0.25, y=-0.40, z=0.02)
+    c = build()
+    c.backend.misses = 3                              # more misses than regrip_attempts (2)
+    assert not c.srv_pick(None).success and not c.holding
+    print("  %-34s ok" % "regrip after miss / drop detection")
+
+
 if __name__ == "__main__":
     print("arm_controller logic test (fake ROS):")
     for off, label in (((0, 0), "cube exactly at standoff"),
@@ -195,4 +220,5 @@ if __name__ == "__main__":
                        ((0.03, -0.05), "far and to the right")):
         World.wall_hits = 0
         run(off, label)
+    run_regrip()
     print("ALL OK")

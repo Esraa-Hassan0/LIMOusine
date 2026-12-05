@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- Perception + arm + mission logic for BOTH robots (r1, r2). Run after sim_dual.launch and
+     navigation_dual.launch. cube_source:=oracle is SIMULATION ONLY (cube positions from Gazebo). -->
+<launch>
+  <arg name="cube_source" default="camera"/>
+  <arg name="arm_backend" default="sim"/>
+
+  <include file="$(find limo_cup)/launch/robot.launch">
+    <arg name="robot_ns" value="r1"/>
+    <arg name="model_name" value="limo_r1"/>
+    <arg name="own_side" value="-1"/>
+    <arg name="cube_source" value="$(arg cube_source)"/>
+    <arg name="arm_backend" value="$(arg arm_backend)"/>
+    <arg name="run_nav" value="false"/>
+  </include>
+
+  <include file="$(find limo_cup)/launch/robot.launch">
+    <arg name="robot_ns" value="r2"/>
+    <arg name="model_name" value="limo_r2"/>
+    <arg name="own_side" value="1"/>
+    <arg name="cube_source" value="$(arg cube_source)"/>
+    <arg name="arm_backend" value="$(arg arm_backend)"/>
+    <arg name="run_nav" value="false"/>
+  </include>
+</launch>
