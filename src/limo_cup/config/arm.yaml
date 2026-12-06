@@ -50,7 +50,7 @@ arm:
     joint4: [-2.88, 2.88]
     joint5: [-2.70, 2.70]
     joint6: [-3.05, 3.05]
-  max_joint_speed: 1.8   # rad/s used for interpolation (sim)
+  max_joint_speed: 2.8   # rad/s used for interpolation (sim)
 
 # ---- gripper (parallel, symmetric fingers; opening = distance between finger pads) ----
 gripper:
@@ -61,7 +61,7 @@ gripper:
   finger_depth: 0.016
   close_margin: 0.001    # close to cube_size - margin (soft pinch, never crush)
   stow_width: 0.030
-  move_speed: 0.045      # simulated finger motion speed (m/s)
+  move_speed: 0.08      # simulated finger motion speed (m/s)
 
 # ---- task poses, all as tool-tip targets relative to the SHOULDER axis (r forward, z up) ----
 poses:

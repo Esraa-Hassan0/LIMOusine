@@ -1,17 +1,17 @@
-max_vel_x: 0.35
+max_vel_x: 0.45
 # No reversing inside DWA (mission_fsm handles costmap-aware recovery); robot turns to face path.
 min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
-max_vel_trans: 0.35
+max_vel_trans: 0.45
 # Skid-steer in Gazebo and on floor has a deadband below ~0.35 rad/s when turning in place.
 # Keep nonzero samples above the Gazebo skid-steer deadband while limiting acceleration for
 # smoother starts and turns. At 10 Hz, these limits still give DWA reachable motion from rest.
 min_vel_trans: 0.05
-max_vel_theta: 1.2
+max_vel_theta: 1.6
 min_vel_theta: 0.35
-acc_lim_x: 1.0
-acc_lim_theta: 3.0
+acc_lim_x: 1.6
+acc_lim_theta: 4.0
 xy_goal_tolerance: 0.12
 yaw_goal_tolerance: 0.50
 latch_xy_goal_tolerance: true
@@ -19,8 +19,8 @@ latch_xy_goal_tolerance: true
 sim_time: 1.5
 sim_granularity: 0.03
 angular_sim_granularity: 0.04
-vx_samples: 8
-vtheta_samples: 24
+vx_samples: 10
+vtheta_samples: 30
 # Reset oscillation detection only after real motion. 0.05 m reset every few centimetres
 # defeated the detector, so DWA never noticed it was rocking in place.
 oscillation_reset_dist: 0.15
@@ -32,7 +32,7 @@ goal_distance_bias: 20.0
 occdist_scale: 0.15
 forward_point_distance: 0.22
 stop_time_buffer: 0.15
-scaling_speed: 0.25
+scaling_speed: 0.30
 max_scaling_factor: 0.20
 prune_plan: true
 
