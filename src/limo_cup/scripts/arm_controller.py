@@ -429,7 +429,7 @@ class ArmController:
                 continue
             dist = self._wall_dist(pose)
             yerr = wrap(yaw_goal - pose[2])
-            if dist > dmax + 0.45:
+            if dist > dmax + 0.70:
                 self._stop()
                 rospy.logerr("[arm] %.2f m from the wall: too far to dock blindly", dist)
                 return False

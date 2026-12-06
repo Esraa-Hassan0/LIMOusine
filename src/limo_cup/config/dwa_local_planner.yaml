@@ -1,6 +1,6 @@
 max_vel_x: 0.35
 # No reversing inside DWA (mission_fsm handles costmap-aware recovery); robot turns to face path.
-min_vel_x: -0.10
+min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
 max_vel_trans: 0.35
@@ -13,7 +13,7 @@ min_vel_theta: 0.35
 acc_lim_x: 1.0
 acc_lim_theta: 3.0
 xy_goal_tolerance: 0.12
-yaw_goal_tolerance: 0.30
+yaw_goal_tolerance: 0.50
 latch_xy_goal_tolerance: true
 # Longer horizon + denser sampling: smoother arcs and fewer "no valid control" aborts.
 sim_time: 1.5
@@ -29,7 +29,7 @@ oscillation_reset_angle: 0.30
 # approach; the smoother motion comes from the longer horizon and denser sampling above.
 path_distance_bias: 36.0
 goal_distance_bias: 20.0
-occdist_scale: 0.30
+occdist_scale: 0.15
 forward_point_distance: 0.22
 stop_time_buffer: 0.15
 scaling_speed: 0.25

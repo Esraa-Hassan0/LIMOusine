@@ -12,10 +12,10 @@ global_costmap:
   # 0.22 m, so navfn treats everything closer than that as impassable and the planned paths stay
   # where DWA can actually follow them (and never graze cubes, wheels are 0.11 m off-centre).
   # If planning starts failing in tight spots, lower this (0.11 -> 0.06).
-  footprint_padding: 0.11
+  footprint_padding: 0.05
   inflation_layer:
-    inflation_radius: 0.36
-    cost_scaling_factor: 8.0
+    inflation_radius: 0.30
+    cost_scaling_factor: 6.0
   # Only the global map knows about the cubes (see costmap_common.yaml).
   obstacle_layer:
     observation_sources: laser_scan virtual_wall cube_layer

@@ -50,6 +50,10 @@ except ImportError:  # pragma: no cover
     GetModelState = None
 import numpy as np  # noqa: E402
 from nav_msgs.msg import OccupancyGrid  # noqa: E402
+try:
+    from map_msgs.msg import OccupancyGridUpdate  # noqa: E402
+except ImportError:
+    OccupancyGridUpdate = None
 
 
 class Mission:
@@ -98,12 +102,14 @@ class Mission:
             queue_size=1,
         )
         self.gcost = None  # global costmap, used to keep goals out of obstacle margins
-        rospy.Subscriber(
-            "move_base/global_costmap/costmap",
-            OccupancyGrid,
-            lambda m: setattr(self, "gcost", m),
-            queue_size=1,
-        )
+        # move_base publishes the FULL global costmap only once (at start-up, when it still
+        # holds no obstacles); later changes arrive on costmap_updates.
+        rospy.Subscriber("move_base/global_costmap/costmap", OccupancyGrid, self._gcost_cb, queue_size=1)
+        if OccupancyGridUpdate is not None:
+            rospy.Subscriber("move_base/global_costmap/costmap_updates", OccupancyGridUpdate,
+                             self._gcost_update_cb, queue_size=5)
+        self.cooldown = {}
+        self.nav_fail_count = {}
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
         self.plan_srv = rospy.ServiceProxy("move_base/make_plan", GetPlan)
         self.clear_srv = rospy.ServiceProxy("move_base/clear_costmaps", Empty)
@@ -319,6 +325,21 @@ class Mission:
             self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0)
         )
         return (t.transform.translation.x, t.transform.translation.y)
+
+    def _gcost_cb(self, m):
+        m.data = np.array(m.data, dtype=np.int16)
+        self.gcost = m
+
+    def _gcost_update_cb(self, u):
+        g = self.gcost
+        if g is None:
+            return
+        try:
+            arr = np.array(u.data, dtype=np.int16).reshape(u.height, u.width)
+            full = np.asarray(g.data).reshape(g.info.height, g.info.width)
+            full[u.y : u.y + u.height, u.x : u.x + u.width] = arr
+        except Exception:
+            pass
 
     def _cube_in_pick_range(self, cube_id, dmin=0.22, dmax=0.42, max_bearing=0.5):
         c = next((q for q in self.cubes if q["id"] == cube_id), None)
@@ -827,6 +848,12 @@ class Mission:
                 rospy.loginfo("state: %s", state)
             if state == "SELECT":
                 avail = [c for c in self.cubes if c["id"] not in self.transferred]
+                _now = rospy.Time.now().to_sec()
+                _ready = [c for c in avail if _now >= self.cooldown.get(c["id"], 0.0)]
+                if len(_ready) < len(avail):
+                    rospy.loginfo("skipping for now (cooling down after failed approach): %s",
+                                  ", ".join(c["id"] for c in avail if c not in _ready))
+                avail = _ready
                 cube = select_cube(
                     avail,
                     self.robot_xy(),
@@ -1039,7 +1066,7 @@ class Mission:
                     self.back_away_from_wall(clear_dist=0.46)
                 # Close enough is enough (DWA dithers inside the wall's inflation band); then
                 # square up straight toward the wall, which the transfer needs.
-                ok = self.goto(gx, gy, yaw, reach_dist=0.15)
+                ok = self.goto(gx, gy, yaw, reach_dist=0.08)
                 if ok:
                     rx_now = (self._safe_xy() or (gx, gy))[0]
                     self.face(rx_now, self.wall_y, trigger=0.15, tol=0.07)
@@ -1059,6 +1086,8 @@ class Mission:
                     self.score_log.append(cube["id"])
                     self.transferred.add(cube["id"])
                     self.failures.pop(cube["id"], None)
+                    self.nav_fail_count.pop(cube["id"], None)
+                    self.cooldown.pop(cube["id"], None)
                     rospy.loginfo(
                         "transferred %s (%d total)", cube["id"], len(self.score_log)
                     )
@@ -1106,6 +1135,10 @@ class Mission:
                             escaped_pocket = True
                     if not escaped_pocket:
                         self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
+                    if nav_failed:
+                        n = self.nav_fail_count.get(cube["id"], 0) + 1
+                        self.nav_fail_count[cube["id"]] = n
+                        self.cooldown[cube["id"]] = rospy.Time.now().to_sec() + min(240.0, 45.0 * n)
                 nav_failed = False
                 cube_is_held = holding
                 state = "GOTO_WALL" if holding and cube else "SELECT"

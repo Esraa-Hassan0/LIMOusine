@@ -3,11 +3,14 @@
      All topics are relative, so including this file inside <group ns="r1"> (robot.launch) gives
      r1 its own gmapping, /r1/map and /r1/move_base. Frame args default to the single-robot names. -->
 <launch>
-  <arg name="scan_topic" default="limo/scan"/>
+  <arg name="scan_topic" default="limo_cup/scan_filtered"/>
   <arg name="cmd_vel_topic" default="cmd_vel"/>
   <arg name="map_frame" default="map"/>
   <arg name="odom_frame" default="odom"/>
   <arg name="base_frame" default="base_link"/>
+
+  <!-- strips the carried cube / gripper out of the lidar scan (see scan_self_filter.py) -->
+  <node pkg="limo_cup" type="scan_self_filter.py" name="scan_self_filter" output="screen"/>
 
   <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="screen">
     <remap from="scan" to="$(arg scan_topic)"/>
