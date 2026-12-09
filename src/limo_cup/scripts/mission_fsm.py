@@ -423,15 +423,15 @@ class Mission:
             if (rospy.Time.now() - t0).to_sec() > timeout:
                 reason = "timeout after %.0f s" % timeout
                 break
-            # Stall watchdog: every 5 s, did the robot move or turn?
+            # Stall watchdog: every 7 s, did the robot move or turn?
             now = rospy.Time.now()
-            if (now - last_check_t).to_sec() >= 5.0:
+            if (now - last_check_t).to_sec() >= 7.0:
                 cur = self._pose3()
                 if cur and last_pose:
                     verdict = stall_action(last_pose, cur, cleared, min_move=0.08, min_turn=0.25)
                     if verdict == "clear":
                         rospy.logwarn(
-                            "no progress for 5 s (robot at (%.2f, %.2f)) - clearing "
+                            "no progress for 7 s (robot at (%.2f, %.2f)) - clearing "
                             "costmaps; window max |v|=%.2f |w|=%.2f",
                             cur[0],
                             cur[1],
@@ -903,7 +903,8 @@ class Mission:
                         rospy.sleep(0.5)
                         state = "SELECT"
                         continue
-                    if self.explore_reached == 0 and self.explore_retries < 2:
+                    if (self.explore_reached == 0 and not self.transferred
+                            and self.explore_retries < 2):
                         # Every goal failed: that is a navigation problem, not a finished
                         # exploration. Clear stale costmap data and the blacklist, retry.
                         self.explore_retries += 1
@@ -920,7 +921,7 @@ class Mission:
                         self.frontier_blacklist = []
                         state = "SELECT"
                         continue
-                    if self.explore_reached == 0:
+                    if self.explore_reached == 0 and not self.transferred:
                         # Never quit: keep trying from a clean state every 10 s.
                         rospy.logerr(
                             "NAVIGATION FAILURE: 0 goals reached, so exploration did NOT "
@@ -1066,10 +1067,10 @@ class Mission:
                     self.back_away_from_wall(clear_dist=0.46)
                 # Close enough is enough (DWA dithers inside the wall's inflation band); then
                 # square up straight toward the wall, which the transfer needs.
-                ok = self.goto(gx, gy, yaw, reach_dist=0.08)
+                ok = self.goto(gx, gy, yaw, reach_dist=0.14)
                 if ok:
                     rx_now = (self._safe_xy() or (gx, gy))[0]
-                    self.face(rx_now, self.wall_y, trigger=0.15, tol=0.07)
+                    self.face(rx_now, self.wall_y, trigger=0.15, tol=0.10)
                     self.nav_fails_here = 0
                 else:
                     wall_fails += 1
@@ -1120,19 +1121,19 @@ class Mission:
                     except rospy.ServiceException:
                         pass
                 cur_xy = self._safe_xy()
+                escaped_pocket = False
+                if nav_failed and cur_xy is not None:
+                    if self.stuck_pos and math.hypot(cur_xy[0] - self.stuck_pos[0], cur_xy[1] - self.stuck_pos[1]) < 0.35:
+                        self.nav_fails_here += 1
+                    else:
+                        self.nav_fails_here = 1
+                        self.stuck_pos = cur_xy
+                    if self.nav_fails_here >= 2:
+                        self._escape_to_open_space()
+                        self.nav_fails_here = 0
+                        self.stuck_pos = None
+                        escaped_pocket = True
                 if cube and not holding:
-                    escaped_pocket = False
-                    if nav_failed and cur_xy is not None:
-                        if self.stuck_pos and math.hypot(cur_xy[0] - self.stuck_pos[0], cur_xy[1] - self.stuck_pos[1]) < 0.35:
-                            self.nav_fails_here += 1
-                        else:
-                            self.nav_fails_here = 1
-                            self.stuck_pos = cur_xy
-                        if self.nav_fails_here >= 2:
-                            self._escape_to_open_space()
-                            self.nav_fails_here = 0
-                            self.stuck_pos = None
-                            escaped_pocket = True
                     if not escaped_pocket:
                         self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
                     if nav_failed:

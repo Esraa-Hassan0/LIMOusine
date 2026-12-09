@@ -10,26 +10,22 @@ max_vel_trans: 0.45
 min_vel_trans: 0.05
 max_vel_theta: 1.6
 min_vel_theta: 0.35
-acc_lim_x: 1.6
-acc_lim_theta: 4.0
-xy_goal_tolerance: 0.12
-yaw_goal_tolerance: 0.50
+acc_lim_x: 1.8
+acc_lim_theta: 6.5
+xy_goal_tolerance: 0.14
+yaw_goal_tolerance: 0.40
 latch_xy_goal_tolerance: true
-# Longer horizon + denser sampling: smoother arcs and fewer "no valid control" aborts.
-sim_time: 1.5
+# Shorter horizon reduces false "Rotation cmd in collision" near obstacles while keeping arcs smooth.
+sim_time: 0.9
 sim_granularity: 0.03
 angular_sim_granularity: 0.04
-vx_samples: 10
-vtheta_samples: 30
-# Reset oscillation detection only after real motion. 0.05 m reset every few centimetres
-# defeated the detector, so DWA never noticed it was rocking in place.
-oscillation_reset_dist: 0.15
-oscillation_reset_angle: 0.30
-# Keep the path-following weights close to the values that already worked for the wall
-# approach; the smoother motion comes from the longer horizon and denser sampling above.
-path_distance_bias: 36.0
-goal_distance_bias: 20.0
-occdist_scale: 0.15
+vx_samples: 8
+vtheta_samples: 24
+oscillation_reset_dist: 0.12
+oscillation_reset_angle: 0.25
+path_distance_bias: 28.0
+goal_distance_bias: 18.0
+occdist_scale: 0.45
 forward_point_distance: 0.22
 stop_time_buffer: 0.15
 scaling_speed: 0.30
