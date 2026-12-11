@@ -1,10 +1,17 @@
 local_costmap:
   global_frame: odom
   robot_base_frame: base_link
-  update_frequency: 5.0      # Hz: how often sensor raytracing & inflation run
-  publish_frequency: 2.0     # Hz: how often the grid is published for RViz
-  static_map: false          # Do not copy the static /map from SLAM
-  rolling_window: true       # Keep the grid centered on base_link
-  width: 3.0                 # Window size in meters (must cover DWA sim_time * max_vel_x)
-  height: 3.0
-  resolution: 0.03           # Meters per cell (matches gmapping delta or slightly coarser)
+  # Match the controller rate so DWA never plans on a half-second-old grid.
+  update_frequency: 10.0
+  publish_frequency: 2.0
+  rolling_window: true
+  # 4 x 4 m: enough room to arc around a wall/obstacle and to recover from a bad pose.
+  width: 4.0
+  height: 4.0
+  resolution: 0.05           # Meters per cell (matches gmapping delta; ~3x lighter than 0.03)
+  footprint_padding: 0.0
+  obstacle_layer:
+    observation_sources: laser_scan virtual_wall
+  plugins:
+    - {name: obstacle_layer,  type: "costmap_2d::ObstacleLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}

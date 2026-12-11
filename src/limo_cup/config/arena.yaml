@@ -43,12 +43,15 @@ obstacles:
 robot_spawn: {x: 0.0, y: -0.65, yaw: 0.0}
 
 # Manipulation / navigation tuning
-wall_standoff: 0.55     # NAVIGATION goal stays outside the wall inflation band; the arm then creeps
-                        # to dock.wall_dist in config/arm.yaml (0.22 m) before lifting the cube over.
+wall_standoff: 0.45     # NAVIGATION goal stays outside the wall inflation band (0.36 m) and far enough that
+                        # the chassis corners (0.194 m) can spin without touching the wall; the arm then
+                        # creeps to the window in dock: of config/arm.yaml before lifting the cube over.
 cube_standoff: 0.30     # base_link-to-cube distance at the end of navigation; pick then fine-aligns to
                         # dock.cube_r_des (arm.yaml). The arm fine-aligns after navigation.
 inflation_penalty_dist: 0.35   # cubes closer than this to an obstacle are "risky"
 max_grasp_retries: 2
 # Exploration goals are moved to the nearest cell whose global-costmap cost is <= this
-# (0..100 scale). 35 ~ 0.28 m from an obstacle surface; lower = keeps further away.
+# (0..100 scale). With inflation_radius 0.25 / cost_scaling_factor 5.0, 35 means "outside
+# the inflation band"; lower = keeps further away.
+# (inflation_radius is now 0.30 / scaling 4.0 in costmap_common.yaml, same meaning.)
 goal_max_cost: 35

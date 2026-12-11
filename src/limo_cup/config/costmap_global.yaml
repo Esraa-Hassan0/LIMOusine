@@ -1,7 +1,25 @@
 global_costmap:
   global_frame: map
   robot_base_frame: base_link
-  update_frequency: 2.0
-  publish_frequency: 1.0
-  static_map: true
+  # Fresher grid: mission_fsm snaps goals to these cells and re-reads them every cycle,
+  # so a stale global costmap can hand out a goal that is already inside an obstacle band.
+  update_frequency: 3.0
+  publish_frequency: 2.0
   rolling_window: false
+  # navfn plans for a POINT but DWA checks the 0.22 x 0.32 FOOTPRINT: a path 0.14 m from an
+  # obstacle is 'free' for navfn and 'in collision' for DWA (the stall reports show lethal cells
+  # at the front edge of the footprint). Padding the GLOBAL footprint makes the inscribed radius
+  # 0.22 m, so navfn treats everything closer than that as impassable and the planned paths stay
+  # where DWA can actually follow them (and never graze cubes, wheels are 0.11 m off-centre).
+  # If planning starts failing in tight spots, lower this (0.11 -> 0.06).
+  footprint_padding: 0.05
+  inflation_layer:
+    inflation_radius: 0.30
+    cost_scaling_factor: 6.0
+  # Only the global map knows about the cubes (see costmap_common.yaml).
+  obstacle_layer:
+    observation_sources: laser_scan virtual_wall cube_layer
+  plugins:
+    - {name: static_layer,    type: "costmap_2d::StaticLayer"}
+    - {name: obstacle_layer,  type: "costmap_2d::ObstacleLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}

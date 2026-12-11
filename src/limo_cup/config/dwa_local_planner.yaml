@@ -1,37 +1,38 @@
-max_vel_x: 0.7
-# No reversing: DWA preferred backing along the plan over turning around, and blindly
-# reversed the robot into a pocket between a pillar and the wall (seen with
-# scripts/costmap_probe.py). The robot must turn to face where it is going.
+max_vel_x: 0.45
+# No reversing inside DWA (mission_fsm handles costmap-aware recovery); robot turns to face path.
 min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
-max_vel_trans: 0.7
-# Minimum speeds MUST be 0 here. DWA only samples speeds within acc_lim * sim_period of
-# the current speed (0.5 * 0.05 = 0.025 m/s, 1.5 * 0.05 = 0.075 rad/s from rest). With
-# minimums of 0.05 m/s / 0.2 rad/s no sample from standstill qualifies, so DWA discards
-# every trajectory ("failed to produce path"), and only odometry noise could ever
-# start the robot moving (backwards, at exactly the minimum).
-min_vel_trans: 0.0
-max_vel_theta: 5.0
-min_vel_theta: 0.0
-# DWA only commands speeds within acc_lim * (1/controller_frequency = 0.05 s) of the MEASURED
-# speed. 0.5 m/s^2 -> +0.025 m/s per cycle: the simulated drive ignores commands that small, the
-# measured speed stays ~0 (seen: ACTUAL speed 0.004 m/s while cmd_vel <= 0.03), and the robot
-# can never start. 2.5 / 8.0 allow +0.125 m/s and +0.4 rad/s per cycle. Lower these on the
-# real robot if it jerks.
-acc_lim_x: 2.5
-acc_lim_theta: 8.0
-# Tight tolerances make DWA dither near the goal. Precision approaches to cubes
-# are done by the arm alignment step, not by the base planner.
-xy_goal_tolerance: 0.12
-yaw_goal_tolerance: 0.30
+max_vel_trans: 0.45
+# Skid-steer in Gazebo and on floor has a deadband below ~0.35 rad/s when turning in place.
+# Keep nonzero samples above the Gazebo skid-steer deadband while limiting acceleration for
+# smoother starts and turns. At 10 Hz, these limits still give DWA reachable motion from rest.
+min_vel_trans: 0.05
+max_vel_theta: 1.6
+min_vel_theta: 0.35
+acc_lim_x: 1.8
+acc_lim_theta: 6.5
+xy_goal_tolerance: 0.14
+yaw_goal_tolerance: 0.40
 latch_xy_goal_tolerance: true
-sim_time: 2.0
-path_distance_bias: 32.0
-goal_distance_bias: 20.0
-occdist_scale: 0.05
+# Shorter horizon reduces false "Rotation cmd in collision" near obstacles while keeping arcs smooth.
+sim_time: 0.9
+sim_granularity: 0.03
+angular_sim_granularity: 0.04
+vx_samples: 8
+vtheta_samples: 24
+oscillation_reset_dist: 0.12
+oscillation_reset_angle: 0.25
+path_distance_bias: 28.0
+goal_distance_bias: 18.0
+occdist_scale: 0.45
+forward_point_distance: 0.22
+stop_time_buffer: 0.15
+scaling_speed: 0.30
+max_scaling_factor: 0.20
+prune_plan: true
 
 # Debug visualisation (RViz PointCloud2): the trajectories DWA samples, coloured by
 # cost, and the cost grid. Turn off once navigation is reliable (it costs CPU).
-publish_traj_pc: true
-publish_cost_grid_pc: true
+publish_traj_pc: false
+publish_cost_grid_pc: false

@@ -1,15 +1,42 @@
-# Conservative footprint: obstacle hits cost 3 pts each, so keep generous margins.
-# LIMO is roughly 0.32 x 0.22 m - verify TODO.
-footprint: [[-0.16, -0.12], [-0.16, 0.12], [0.16, 0.12], [0.16, -0.12]]
-obstacle_range: 3.0
-raytrace_range: 3.5
-inflation_radius: 0.35
-cost_scaling_factor: 6.0
-# Topics are RELATIVE so each robot's move_base (in /r1, /r2) reads its own; sensor frames come
-# from the message headers (r1/laser_link, map ...).
-observation_sources: laser_scan virtual_wall cube_layer
-laser_scan: {data_type: LaserScan, topic: scan, marking: true, clearing: true}
-# The real wall is below lidar height; virtual_wall.py publishes it as obstacle points.
-virtual_wall: {data_type: PointCloud2, topic: limo_cup/virtual_wall, marking: true, clearing: false, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
-# Detected cubes other than the current target (below lidar height; see cube_layer.py).
-cube_layer: {data_type: PointCloud2, topic: limo_cup/cube_obstacles, marking: true, clearing: false, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
+# LIMO Pro chassis + wheels is 0.322 x 0.220 m (arm.yaml & AgileX limo_ros diff params).
+footprint: [[-0.16, -0.11], [-0.16, 0.11], [0.16, 0.11], [0.16, -0.11]]
+footprint_padding: 0.015
+# Accept slightly older TF: Gazebo republishes odom with duplicate stamps and a stale
+# transform must not freeze the costmap while the robot is moving.
+transform_tolerance: 0.5
+
+obstacle_layer:
+  enabled: true
+  # The arena is only 3 x 3 m. Keep marking local and clearing generous. Note that
+  # PointCloud2 sources (wall/cubes) measure this range from the cloud frame origin,
+  # so keep it large enough to cover the whole arena.
+  obstacle_range: 3.0
+  raytrace_range: 4.0
+  track_unknown_space: false
+  combination_method: 1
+  # Topics are RELATIVE so each robot's move_base reads its own; sensor frames come from headers.
+  # cube_layer is deliberately NOT listed here: the LOCAL costmap (what DWA checks the footprint
+  # against) must not contain the 3 cm cubes. A cube 14 cm from the chassis side put lethal cells
+  # inside the footprint, DWA then rejected every trajectory (even pure rotation) and the robot
+  # froze. The GLOBAL costmap re-adds it (costmap_global.yaml) so paths still route around cubes.
+  observation_sources: laser_scan virtual_wall
+  # inf_is_valid: infinite beams still clear stale cells along their ray.
+  laser_scan: {data_type: LaserScan, topic: scan, marking: true, clearing: true, inf_is_valid: true}
+  # The real wall is below lidar height; virtual_wall.py republishes it at 5 Hz. Keep a
+  # short persistence so the marks survive between messages (0.0 would drop the cloud
+  # before costmap_2d ever applies it).
+  virtual_wall: {data_type: PointCloud2, topic: limo_cup/virtual_wall, marking: true, clearing: false, observation_persistence: 0.5, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
+  # Detected cubes other than the current target (below lidar height; see cube_layer.py).
+  cube_layer: {data_type: PointCloud2, topic: limo_cup/cube_obstacles, marking: true, clearing: false, observation_persistence: 0.5, min_obstacle_height: 0.0, max_obstacle_height: 0.5}
+
+inflation_layer:
+  enabled: true
+  # navfn plans for a POINT, DWA checks the 0.22 m wide FOOTPRINT. With radius 0.25 / scaling 5 the
+  # global path ran 0.14 m from obstacles (cost ~220, still 'free') where the footprint edge already
+  # touches the inscribed band -> 'DWA planner failed to produce path'. A wider, gentler band makes
+  # navfn keep ~0.25 m from obstacles wherever the arena allows it.
+  inflation_radius: 0.25
+  cost_scaling_factor: 4.5
+
+static_layer:
+  enabled: true

@@ -6,6 +6,7 @@ Any failure -> RECOVER (blacklist/penalize cube, stow arm) -> SELECT.
 Re-plans automatically: SELECT is re-run after every cycle, and GOTO_* abort
 if the target cube disappears from the detector output.
 """
+
 import json
 import math
 import os
@@ -24,18 +25,35 @@ from tf.transformations import euler_from_quaternion, quaternion_from_euler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import robot_cfg  # noqa: E402
-from cube_selector import select_cube, wall_transfer_pose  # noqa: E402
+from cube_selector import select_cube, wall_transfer_pose, on_own_side  # noqa: E402
 from frontier import pick_frontier, snap_to_clear_cell  # noqa: E402
 from map_obstacles import obstacle_circles  # noqa: E402
-from nav_utils import (stall_action, nearest_in_robot_frame, clear_circle,  # noqa: E402
-                       nearest_blocked, wrap_angle, patrol_waypoints)
-from costmap_probe import render, describe, parse_footprint, DEFAULT_FOOTPRINT  # noqa: E402
+from nav_utils import (
+    stall_action,
+    nearest_in_robot_frame,
+    clear_circle,  # noqa: E402
+    nearest_blocked,
+    wrap_angle,
+    patrol_waypoints,
+    best_escape_twist,
+)
+from costmap_probe import (
+    render,
+    describe,
+    parse_footprint,
+    DEFAULT_FOOTPRINT,
+)  # noqa: E402
+
 try:  # simulator ground truth, only available when running under Gazebo
     from gazebo_msgs.srv import GetModelState
 except ImportError:  # pragma: no cover
     GetModelState = None
 import numpy as np  # noqa: E402
 from nav_msgs.msg import OccupancyGrid  # noqa: E402
+try:
+    from map_msgs.msg import OccupancyGridUpdate  # noqa: E402
+except ImportError:
+    OccupancyGridUpdate = None
 
 
 class Mission:
@@ -44,46 +62,71 @@ class Mission:
         with open(cfg_path) as f:
             self.cfg = yaml.safe_load(f)
         self.own_side = robot_cfg.own_side(self.cfg)
-        self.map_frame, self.base_frame = robot_cfg.map_frame(), robot_cfg.frame("base_link")
+        self.map_frame, self.base_frame = robot_cfg.map_frame(), robot_cfg.frame(
+            "base_link"
+        )
         self.model = robot_cfg.model_name()
         self.wall_y = self.cfg["arena"]["wall_y"]
         # Obstacle circles for the risk term (from config until the map-based
         # obstacle extraction is implemented).
-        self.obstacles = [(o["x"], o["y"], o["size"][0] if o["shape"] == "cylinder"
-                           else max(o["size"]) / 2) for o in self.cfg["obstacles"]]
-        self.map_obs_stamp = None      # map stamp the cached obstacle list was built from
+        self.obstacles = [
+            (
+                o["x"],
+                o["y"],
+                o["size"][0] if o["shape"] == "cylinder" else max(o["size"]) / 2,
+            )
+            for o in self.cfg["obstacles"]
+        ]
+        self.map_obs_stamp = None  # map stamp the cached obstacle list was built from
         self.map_obs = None
-        self.target_pub = rospy.Publisher("limo_cup/target_cube", String, queue_size=1, latch=True)
+        self.target_pub = rospy.Publisher(
+            "limo_cup/target_cube", String, queue_size=1, latch=True
+        )
         self.cubes = []
         self.failures = {}
+        self.transferred = set()
         self.score_log = []
+        self.stuck_pos = None
+        self.nav_fails_here = 0
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
         rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
         self.map = None
-        self.frontier_blacklist = []   # world (x, y) of frontier goals that failed
+        self.frontier_blacklist = []  # world (x, y) of frontier goals that failed
         rospy.Subscriber("map", OccupancyGrid, self._map_cb, queue_size=1)
-        self.lcost = None   # local costmap, for the stall report
-        rospy.Subscriber("move_base/local_costmap/costmap", OccupancyGrid,
-                         lambda m: setattr(self, "lcost", m), queue_size=1)
-        self.gcost = None   # global costmap, used to keep goals out of obstacle margins
-        rospy.Subscriber("move_base/global_costmap/costmap", OccupancyGrid,
-                         lambda m: setattr(self, "gcost", m), queue_size=1)
+        self.lcost = None  # local costmap, for the stall report
+        rospy.Subscriber(
+            "move_base/local_costmap/costmap",
+            OccupancyGrid,
+            lambda m: setattr(self, "lcost", m),
+            queue_size=1,
+        )
+        self.gcost = None  # global costmap, used to keep goals out of obstacle margins
+        # move_base publishes the FULL global costmap only once (at start-up, when it still
+        # holds no obstacles); later changes arrive on costmap_updates.
+        rospy.Subscriber("move_base/global_costmap/costmap", OccupancyGrid, self._gcost_cb, queue_size=1)
+        if OccupancyGridUpdate is not None:
+            rospy.Subscriber("move_base/global_costmap/costmap_updates", OccupancyGridUpdate,
+                             self._gcost_update_cb, queue_size=5)
+        self.cooldown = {}
+        self.nav_fail_count = {}
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
         self.plan_srv = rospy.ServiceProxy("move_base/make_plan", GetPlan)
         self.clear_srv = rospy.ServiceProxy("move_base/clear_costmaps", Empty)
         # What the planner commanded during the current goal (for failure diagnostics).
         self.cmd_stats = {"n": 0, "max_lin": 0.0, "max_ang": 0.0, "min_lin": 0.0}
+        self.win_stats = {"max_lin": 0.0, "max_ang": 0.0}
         self.last_cmd = (0.0, 0.0)
         rospy.Subscriber("cmd_vel", Twist, self._cmd_cb, queue_size=10)
         # Used ONLY by face(), while no move_base goal is active.
         self.cmd_pub = rospy.Publisher("cmd_vel", Twist, queue_size=1)
-        self.explore_reached = 0    # exploration goals actually reached
+        self.explore_reached = 0  # exploration goals actually reached
         self.explore_retries = 0
-        self.explored_at = None     # sim time when exploration last ran out of frontiers
+        self.explored_at = None  # sim time when exploration last ran out of frontiers
         a = self.cfg["arena"]
-        self.patrol_pts = patrol_waypoints(a["half_width_x"], a["depth_per_side"],
-                                           self.own_side, self.wall_y)
+        self.patrol_pts = patrol_waypoints(
+            a["half_width_x"], a["depth_per_side"], self.own_side, self.wall_y
+        )
         self.patrol_idx = 0
         self.pick_srv = rospy.ServiceProxy("limo_cup/arm/pick", Trigger)
         self.transfer_srv = rospy.ServiceProxy("limo_cup/arm/transfer", Trigger)
@@ -93,8 +136,7 @@ class Mission:
     # -- helpers ---------------------------------------------------------
     def _cubes_cb(self, msg):
         cubes = json.loads(msg.data)
-        self.cubes = [c for c in cubes
-                      if (c["y"] - self.wall_y) * self.own_side > 0]
+        self.cubes = [c for c in cubes if (c["y"] - self.wall_y) * self.own_side > 0]
 
     def _map_cb(self, msg):
         self.map = msg
@@ -106,10 +148,14 @@ class Mission:
         s["max_lin"] = max(s["max_lin"], msg.linear.x)
         s["min_lin"] = min(s["min_lin"], msg.linear.x)
         s["max_ang"] = max(s["max_ang"], abs(msg.angular.z))
+        w = self.win_stats
+        w["max_lin"] = max(w["max_lin"], abs(msg.linear.x))
+        w["max_ang"] = max(w["max_ang"], abs(msg.angular.z))
 
     def current_obstacles(self):
         """Obstacle circles for the cube-risk term, from the LIVE SLAM map (rebuilt whenever
-        gmapping publishes a new map). Falls back to config/arena.yaml until a map exists."""
+        gmapping publishes a new map). Falls back to config/arena.yaml until a map exists.
+        """
         m = self.map
         if m is None:
             return self.obstacles
@@ -118,17 +164,28 @@ class Mission:
             grid = np.array(m.data, dtype=np.int16).reshape(m.info.height, m.info.width)
             old = None if self.map_obs is None else len(self.map_obs)
             self.map_obs = obstacle_circles(
-                grid, m.info.resolution, (m.info.origin.position.x, m.info.origin.position.y),
-                (-a["half_width_x"], a["half_width_x"],
-                 a["wall_y"] - a["depth_per_side"], a["wall_y"] + a["depth_per_side"]))
+                grid,
+                m.info.resolution,
+                (m.info.origin.position.x, m.info.origin.position.y),
+                (
+                    -a["half_width_x"],
+                    a["half_width_x"],
+                    a["wall_y"] - a["depth_per_side"],
+                    a["wall_y"] + a["depth_per_side"],
+                ),
+            )
             self.map_obs_stamp = m.header.stamp
             if old != len(self.map_obs):
-                rospy.loginfo("obstacles from SLAM map: %d occupied cells away from the boundary",
-                              len(self.map_obs))
+                rospy.loginfo(
+                    "obstacles from SLAM map: %d occupied cells away from the boundary",
+                    len(self.map_obs),
+                )
         return self.map_obs
 
     def robot_yaw(self):
-        t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(
+            self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0)
+        )
         q = t.transform.rotation
         return euler_from_quaternion([q.x, q.y, q.z, q.w])[2]
 
@@ -136,22 +193,30 @@ class Mission:
         """Drive to the best frontier on our side. Returns False when nothing is left."""
         if self.map is None:
             rospy.sleep(1.0)
-            return True   # no map yet; try again
+            return True  # no map yet; try again
         m = self.map
         grid = np.array(m.data, dtype=np.int8).reshape(m.info.height, m.info.width)
         rx, ry = self.robot_xy()
         goal, no_frontier_left = None, False
-        for _ in range(8):   # skip frontiers the global planner cannot reach
-            cand = pick_frontier(grid, m.info.resolution,
-                                 (m.info.origin.position.x, m.info.origin.position.y),
-                                 (rx, ry), self.own_side, self.wall_y,
-                                 blacklist=self.frontier_blacklist)
+        for _ in range(8):  # skip frontiers the global planner cannot reach
+            cand = pick_frontier(
+                grid,
+                m.info.resolution,
+                (m.info.origin.position.x, m.info.origin.position.y),
+                (rx, ry),
+                self.own_side,
+                self.wall_y,
+                blacklist=self.frontier_blacklist,
+            )
             if cand is None:
                 no_frontier_left = True
                 break
             spot = self.clear_spot(cand)
             if spot is None:
-                rospy.logwarn("frontier (%.2f, %.2f): no obstacle-free spot nearby - skipping", *cand)
+                rospy.logwarn(
+                    "frontier (%.2f, %.2f): no obstacle-free spot nearby - skipping",
+                    *cand
+                )
                 self.frontier_blacklist.append(cand)
                 continue
             if self.reachable(rx, ry, spot[0], spot[1]):
@@ -163,14 +228,27 @@ class Mission:
             # False => exploration finished. True => we only skipped a batch of
             # unreachable candidates; the next call tries the remaining ones.
             return not no_frontier_left
-        rospy.loginfo("exploring toward frontier (%.2f, %.2f) via clear spot (%.2f, %.2f)",
-                      frontier[0], frontier[1], goal[0], goal[1])
+        rospy.loginfo(
+            "exploring toward frontier (%.2f, %.2f) via clear spot (%.2f, %.2f)",
+            frontier[0],
+            frontier[1],
+            goal[0],
+            goal[1],
+        )
         yaw = math.atan2(goal[1] - ry, goal[0] - rx)
         # Abort early if a cube shows up so SELECT can take over.
         self.interrupted = False
-        ok = self.goto(goal[0], goal[1], yaw, timeout=40.0, stop_when=lambda: bool(self.cubes),
-                       reach_dist=0.3)
-        if ok or self.interrupted:     # stopped on purpose because a cube appeared: that is progress
+        ok = self.goto(
+            goal[0],
+            goal[1],
+            yaw,
+            timeout=40.0,
+            stop_when=lambda: bool(self.cubes),
+            reach_dist=0.3,
+        )
+        if (
+            ok or self.interrupted
+        ):  # stopped on purpose because a cube appeared: that is progress
             self.explore_reached += 1
         if ok or not self.cubes:
             # Visited or failed: never pick this frontier again, otherwise one that
@@ -197,8 +275,14 @@ class Mission:
             rospy.loginfo("patrolling to (%.2f, %.2f) for new cubes", spot[0], spot[1])
             yaw = math.atan2(spot[1] - ry, spot[0] - rx)
             self.interrupted = False
-            self.goto(spot[0], spot[1], yaw, timeout=40.0,
-                      stop_when=lambda: bool(self.cubes), reach_dist=0.35)
+            self.goto(
+                spot[0],
+                spot[1],
+                yaw,
+                timeout=40.0,
+                stop_when=lambda: bool(self.cubes),
+                reach_dist=0.35,
+            )
             return True
         rospy.sleep(1.0)
         return False
@@ -211,41 +295,101 @@ class Mission:
         if gc is None:
             return frontier
         cost = np.array(gc.data, dtype=np.int16).reshape(gc.info.height, gc.info.width)
-        return snap_to_clear_cell(cost, gc.info.resolution,
-                                  (gc.info.origin.position.x, gc.info.origin.position.y),
-                                  frontier[0], frontier[1], max_cost=self.cfg.get("goal_max_cost", 35))
+        return snap_to_clear_cell(
+            cost,
+            gc.info.resolution,
+            (gc.info.origin.position.x, gc.info.origin.position.y),
+            frontier[0],
+            frontier[1],
+            max_cost=self.cfg.get("goal_max_cost", 35),
+        )
 
     def reachable(self, rx, ry, gx, gy):
         """Ask move_base's global planner whether a path to (gx, gy) exists."""
+
         def pose(x, y):
             p = PoseStamped()
             p.header.frame_id = self.map_frame
             p.pose.position.x, p.pose.position.y = x, y
             p.pose.orientation.w = 1.0
             return p
+
         try:
             resp = self.plan_srv(pose(rx, ry), pose(gx, gy), 0.0)
             return len(resp.plan.poses) > 0
         except rospy.ServiceException:
-            return True   # planner service unavailable: don't block on the check
+            return True  # planner service unavailable: don't block on the check
 
     def robot_xy(self):
-        t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(
+            self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0)
+        )
         return (t.transform.translation.x, t.transform.translation.y)
+
+    def _gcost_cb(self, m):
+        m.data = np.array(m.data, dtype=np.int16)
+        self.gcost = m
+
+    def _gcost_update_cb(self, u):
+        g = self.gcost
+        if g is None:
+            return
+        try:
+            arr = np.array(u.data, dtype=np.int16).reshape(u.height, u.width)
+            full = np.asarray(g.data).reshape(g.info.height, g.info.width)
+            full[u.y : u.y + u.height, u.x : u.x + u.width] = arr
+        except Exception:
+            pass
+
+    def _cube_in_pick_range(self, cube_id, dmin=0.22, dmax=0.42, max_bearing=0.5):
+        c = next((q for q in self.cubes if q["id"] == cube_id), None)
+        cur = self._pose3()
+        if not c or not cur:
+            return False
+        dx, dy = c["x"] - cur[0], c["y"] - cur[1]
+        d = math.hypot(dx, dy)
+        bearing = abs(wrap_angle(math.atan2(dy, dx) - cur[2]))
+        return dmin <= d <= dmax and bearing <= max_bearing
 
     def cube_visible(self, cube_id):
         return any(c["id"] == cube_id for c in self.cubes)
 
-    def goto(self, x, y, yaw, watch_cube=None, timeout=60.0, stop_when=None, reach_dist=None,
-             face_first=True):
+    def goto(
+        self,
+        x,
+        y,
+        yaw,
+        watch_cube=None,
+        timeout=60.0,
+        stop_when=None,
+        reach_dist=None,
+        face_first=True,
+        reach_yaw_tol=None,
+        ready_when=None,
+    ):
         """Send a move_base goal. Returns True on success. Aborts if the watched cube vanishes."""
+        # Last line of defence: never hand move_base a goal that sits on a lethal cell.
+        # A goal inside an obstacle band is exactly what makes DWA reject every trajectory.
+        if self.gcost is not None and self._spot_cost(x, y) >= 99:
+            snapped = self.clear_spot((x, y))
+            if snapped is not None:
+                rospy.logwarn(
+                    "goal (%.2f, %.2f) is on a lethal cell - moving it to (%.2f, %.2f)",
+                    x,
+                    y,
+                    snapped[0],
+                    snapped[1],
+                )
+                x, y = snapped
         if face_first:
             self.face(x, y)
         goal = MoveBaseGoal()
         goal.target_pose.header.frame_id = self.map_frame
         goal.target_pose.header.stamp = rospy.Time.now()
         goal.target_pose.pose.position.x, goal.target_pose.pose.position.y = x, y
-        goal.target_pose.pose.orientation = Quaternion(*quaternion_from_euler(0, 0, yaw))
+        goal.target_pose.pose.orientation = Quaternion(
+            *quaternion_from_euler(0, 0, yaw)
+        )
         self.mb.send_goal(goal)
         t0, rate = rospy.Time.now(), rospy.Rate(5)
         start_xy = self._safe_xy()
@@ -254,6 +398,7 @@ class Mission:
         except Exception:
             self.start_yaw = None
         self.cmd_stats = {"n": 0, "max_lin": 0.0, "max_ang": 0.0, "min_lin": 0.0}
+        self.win_stats = {"max_lin": 0.0, "max_ang": 0.0}
         reason = "shutdown"
         last_pose, last_check_t = self._pose3(), rospy.Time.now()
         cleared = recovered = False
@@ -267,42 +412,67 @@ class Mission:
             if reach_dist is not None:
                 # "Close enough" counts as arrived: DWA often dithers near a goal
                 # with tight tolerances, and exploration points need no precision.
-                cur = self._safe_xy()
-                if cur and math.hypot(x - cur[0], y - cur[1]) < reach_dist:
-                    self.mb.cancel_goal()
-                    return True
+                cur3 = self._pose3()
+                if cur3 and math.hypot(x - cur3[0], y - cur3[1]) < reach_dist:
+                    if reach_yaw_tol is None or abs(wrap_angle(yaw - cur3[2])) < reach_yaw_tol:
+                        self.mb.cancel_goal()
+                        return True
+            if ready_when is not None and ready_when():
+                self.mb.cancel_goal()
+                return True
             if (rospy.Time.now() - t0).to_sec() > timeout:
                 reason = "timeout after %.0f s" % timeout
                 break
-            # Stall watchdog: every 8 s, did the robot move or turn?
+            # Stall watchdog: every 7 s, did the robot move or turn?
             now = rospy.Time.now()
-            if (now - last_check_t).to_sec() >= 8.0:
+            if (now - last_check_t).to_sec() >= 7.0:
                 cur = self._pose3()
                 if cur and last_pose:
-                    verdict = stall_action(last_pose, cur, cleared)
+                    verdict = stall_action(last_pose, cur, cleared, min_move=0.08, min_turn=0.25)
                     if verdict == "clear":
-                        rospy.logwarn("no progress for 8 s (robot at (%.2f, %.2f)) - clearing "
-                                      "costmaps; cmd_vel so far: linear.x in [%.2f, %.2f], max "
-                                      "|angular.z| %.2f", cur[0], cur[1], self.cmd_stats["min_lin"],
-                                      self.cmd_stats["max_lin"], self.cmd_stats["max_ang"])
+                        rospy.logwarn(
+                            "no progress for 7 s (robot at (%.2f, %.2f)) - clearing "
+                            "costmaps; window max |v|=%.2f |w|=%.2f",
+                            cur[0],
+                            cur[1],
+                            self.win_stats["max_lin"],
+                            self.win_stats["max_ang"],
+                        )
                         self.stall_report()
                         try:
                             self.clear_srv()
                         except rospy.ServiceException:
                             pass
+                        trapped = (
+                            self._lethal_centroid() is not None
+                            or (self.win_stats["max_lin"] < 0.04 and self.win_stats["max_ang"] < 0.45)
+                            or (abs(self.last_cmd[0]) < 0.02 and abs(self.last_cmd[1]) < 0.40)
+                        )
+                        if trapped:
+                            # Let move_base finish its preemption before publishing recovery
+                            # velocity. A short wait leaves the action server PREEMPTING while
+                            # the nudge is running and can race with the resent goal.
+                            self.mb.cancel_goal()
+                            self.mb.wait_for_result(rospy.Duration(1.0))
+                            self._escape_nudge()
+                            goal.target_pose.header.stamp = rospy.Time.now()
+                            self.mb.send_goal(goal)
                         cleared = True
                     elif verdict == "abort":
                         reason = "stalled: no progress even after clearing the costmaps"
                         break
                     elif cleared and not recovered:
-                        rospy.loginfo("progress resumed after clearing the costmaps "
-                                      "(suggests stale obstacle cells were blocking DWA)")
+                        rospy.loginfo(
+                            "progress resumed after clearing the costmaps "
+                            "(suggests stale obstacle cells were blocking DWA)"
+                        )
                         recovered = True
+                self.win_stats = {"max_lin": 0.0, "max_ang": 0.0}
                 last_pose, last_check_t = cur or last_pose, now
             if stop_when and stop_when():
                 self.mb.cancel_goal()
                 self.interrupted = True
-                return False   # deliberate stop (a cube appeared), not a failure
+                return False  # deliberate stop (a cube appeared), not a failure
             if watch_cube and not self.cube_visible(watch_cube):
                 rospy.logwarn("target cube vanished -> re-plan")
                 self.mb.cancel_goal()
@@ -313,71 +483,108 @@ class Mission:
         return False
 
     def stall_report(self):
-        """Log everything needed to diagnose a stall, so nobody has to run probes by hand:
-        the local costmap around the robot and, in Gazebo, the robot's TRUE speed and
-        where the cubes and obstacles really are relative to it."""
-        lines = []
+        """Log a concise stall summary without blocking the FSM thread."""
+        lines = [
+            "planner's latest cmd_vel: linear.x %.3f m/s, angular.z %.3f rad/s"
+            % self.last_cmd
+        ]
+        try:
+            m = self.lcost
+            t = self.tf.lookup_transform(
+                m.header.frame_id, self.base_frame, rospy.Time(0), rospy.Duration(0.2)
+            )
+            q = t.transform.rotation
+            pose = (
+                t.transform.translation.x,
+                t.transform.translation.y,
+                euler_from_quaternion([q.x, q.y, q.z, q.w])[2],
+            )
+            fp = parse_footprint(
+                rospy.get_param("move_base/local_costmap/footprint", DEFAULT_FOOTPRINT)
+            )
+            _, st = render(
+                m.data,
+                m.info.width,
+                m.info.height,
+                m.info.resolution,
+                (m.info.origin.position.x, m.info.origin.position.y),
+                pose,
+                fp,
+                half=0.35,
+                step=0.05,
+            )
+            lines.append(describe(st))
+        except Exception as e:
+            lines.append("costmap stats unavailable: %s" % e)
+        rospy.logwarn("STALL REPORT: " + " | ".join(lines))
+
+    def _lethal_centroid(self):
+        """Return (cx, cy) of lethal cells in robot frame, or None."""
         try:
             m = self.lcost
             t = self.tf.lookup_transform(m.header.frame_id, self.base_frame, rospy.Time(0),
-                                         rospy.Duration(1.0))
+                                         rospy.Duration(0.2))
             q = t.transform.rotation
             pose = (t.transform.translation.x, t.transform.translation.y,
                     euler_from_quaternion([q.x, q.y, q.z, q.w])[2])
             fp = parse_footprint(rospy.get_param("move_base/local_costmap/footprint",
                                                  DEFAULT_FOOTPRINT))
-            pic, st = render(m.data, m.info.width, m.info.height, m.info.resolution,
-                             (m.info.origin.position.x, m.info.origin.position.y), pose, fp)
-            lines.append("local costmap, robot frame (front = top, 5 cm per char; "
-                         "@ = lethal inside footprint, # = lethal/inscribed):")
-            lines += ["|" + ln + "|" for ln in pic]
-            lines.append(describe(st))
-        except Exception as e:
-            lines.append("costmap picture unavailable: %s" % e)
-        try:
-            if GetModelState is None:
-                raise RuntimeError("gazebo_msgs not available")
-            get = rospy.ServiceProxy("/gazebo/get_model_state", GetModelState)
-            r = get(self.model, "world")
-            if not r.success:
-                raise RuntimeError("no model named '%s'" % self.model)
-            p, tw, o = r.pose.position, r.twist, r.pose.orientation
-            yaw = euler_from_quaternion([o.x, o.y, o.z, o.w])[2]
-            true_pose = (p.x, p.y, yaw)
-            lines.append("planner's latest cmd_vel: linear.x %.3f m/s, angular.z %.3f rad/s"
-                         % self.last_cmd)
-            lines.append("gazebo truth: robot at (%.2f, %.2f) yaw %.0f deg, ACTUAL speed %.3f m/s, "
-                         "yaw rate %.2f rad/s, z=%.3f" % (p.x, p.y, math.degrees(yaw),
-                                                         math.hypot(tw.linear.x, tw.linear.y),
-                                                         tw.angular.z, p.z))
-            cubes = []
-            for c in self.cfg.get("cubes", []):
-                rc = get(c["name"], "world")
-                if rc.success:
-                    cubes.append((c["name"], (rc.pose.position.x, rc.pose.position.y)))
-            for d, name, a, l in nearest_in_robot_frame(true_pose, cubes, k=3):
-                lines.append("  cube %-8s %.2f m away: %.2f m ahead, %.2f m to the left"
-                             % (name, d, a, l))
-            obs = [(o2["name"], (o2["x"], o2["y"])) for o2 in self.cfg.get("obstacles", [])]
-            for d, name, a, l in nearest_in_robot_frame(true_pose, obs, k=2):
-                lines.append("  obstacle %-8s centre %.2f m away: %.2f m ahead, %.2f m to the left"
-                             % (name, d, a, l))
-        except Exception as e:
-            lines.append("gazebo ground truth unavailable: %s" % e)
-        rospy.logwarn("STALL REPORT\n" + "\n".join(lines))
+            _, st = render(m.data, m.info.width, m.info.height, m.info.resolution,
+                           (m.info.origin.position.x, m.info.origin.position.y), pose, fp,
+                           half=0.35, step=0.05)
+            pts = st.get("inside_cells_xy") or []
+            if not pts:
+                return None
+            return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+        except Exception:
+            return None
+
+    def _escape_nudge(self):
+        """Move toward higher local-costmap clearance when trapped near obstacles/walls."""
+        vx, wz = None, None
+        m = self.lcost
+        if m is not None:
+            try:
+                px, py, pyaw = self._pose_in(m.header.frame_id)
+                cost = np.array(m.data, dtype=np.int16).reshape(m.info.height, m.info.width)
+                origin = (m.info.origin.position.x, m.info.origin.position.y)
+                vx, wz = best_escape_twist(cost, m.info.resolution, origin, px, py, pyaw)
+            except Exception:
+                vx, wz = None, None
+        if vx is None:
+            c = self._lethal_centroid()
+            vx = 0.16 if (c is not None and c[0] <= 0.0) else -0.16
+            wz = (-0.75 if c[1] > 0.0 else 0.75) if c is not None else 0.0
+        wd = self._wall_dist_now()
+        if wd is not None and wd < 0.36:
+            # a rotating nudge here swings the corners into the real wall: straight back only
+            vx, wz = -0.16, 0.0
+        rospy.logwarn("escape nudge (vx=%.2f, wz=%.2f) to clear obstacle band", vx, wz)
+        self.mb.cancel_goal()
+        self.mb.wait_for_result(rospy.Duration(0.3))
+        tw = Twist(linear=Vector3(vx, 0.0, 0.0), angular=Vector3(0.0, 0.0, wz))
+        r = rospy.Rate(10)
+        for _ in range(11):
+            if rospy.is_shutdown():
+                break
+            self.cmd_pub.publish(tw)
+            r.sleep()
+        self.cmd_pub.publish(Twist())
 
     def _pose_in(self, frame):
-        t = self.tf.lookup_transform(frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0))
+        t = self.tf.lookup_transform(
+            frame, self.base_frame, rospy.Time(0), rospy.Duration(1.0)
+        )
         q = t.transform.rotation
-        return (t.transform.translation.x, t.transform.translation.y,
-                euler_from_quaternion([q.x, q.y, q.z, q.w])[2])
+        return (
+            t.transform.translation.x,
+            t.transform.translation.y,
+            euler_from_quaternion([q.x, q.y, q.z, q.w])[2],
+        )
 
-    def rotation_clear(self, radius=0.21):
-        """(ok, nearest) - ok is True if nothing lethal/inscribed is within `radius` of the robot
-        centre, so it can spin in place; `nearest` is the distance to the closest blocked cell
-        (None if none within 0.8 m, or if the costmap/pose is unavailable). The corners sweep a
-        circle of about 0.19 m (half of the 0.32 x 0.22 m footprint's diagonal); 0.21 adds one
-        costmap cell of margin."""
+    def rotation_clear(self, radius=0.22):
+        """(ok, nearest) - ok is True if no LETHAL cell (value >= 100) lies within `radius` of
+        the robot centre (footprint corners sweep 0.194 m; 0.22 adds half a cell of margin)."""
         m = self.lcost
         if m is None:
             return False, None
@@ -387,33 +594,64 @@ class Mission:
             return False, None
         cost = np.array(m.data, dtype=np.int16).reshape(m.info.height, m.info.width)
         origin = (m.info.origin.position.x, m.info.origin.position.y)
-        nearest = nearest_blocked(cost, m.info.resolution, origin, px, py)
-        ok = clear_circle(cost, m.info.resolution, origin, px, py, radius)
+        nearest = nearest_blocked(cost, m.info.resolution, origin, px, py, thresh=100)
+        ok = clear_circle(cost, m.info.resolution, origin, px, py, radius, thresh=100)
         return ok, nearest
 
-    def face(self, gx, gy, trigger=1.05, tol=0.35, max_s=12.0):
+    def face(self, gx, gy, trigger=0.70, tol=0.22, max_s=10.0):
         """Turn in place toward (gx, gy) before handing the goal to DWA.
 
-        With reversing disabled, a goal almost straight BEHIND the robot makes DWA dither
-        (equal cost to turn either way; seen: angular.z flipping +0.02/-0.02, robot never
-        turning). So when the goal is more than `trigger` rad (60 deg) off our heading and
-        the costmap shows room to spin, commit to one direction and rotate until within `tol`.
-        Only runs while no move_base goal is active."""
+        A goal almost straight BEHIND the robot makes DWA dither (equal cost to turn either
+        way). So when the goal is more than `trigger` rad off our heading and the costmap shows
+        room to spin, commit to one direction and rotate above the skid-steer deadband until
+        within `tol`. Only runs while no move_base goal is active."""
         pose = self._pose3()
         if pose is None:
+            return
+        if math.hypot(gx - pose[0], gy - pose[1]) < 0.10:
+            return  # already there
+        # A spin sweeps the chassis corners (0.194 m): never do it on top of a cube we are not
+        # carrying/targeting, that is how cubes got shoved around with the wheels.
+        if self._cube_clearance(pose[0], pose[1], (getattr(self, "target_id", None),)) < 0.24:
+            rospy.logwarn("cube within 0.24 m: not spinning in place (would push it)")
             return
         err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
         if abs(err) < trigger:
             return
+        wd = self._wall_dist_now()
+        if wd is not None and wd < 0.34:
+            # chassis corners sweep 0.194 m and the wall face is 2.5 cm from its line: a spin here
+            # scrapes the wall (this is what wedged the robot in the logs). Back out first.
+            rospy.logwarn("only %.2f m from the wall: backing out before turning", wd)
+            self.back_away_from_wall(clear_dist=0.42)
+            pose = self._pose3()
+            if pose is None:
+                return
+            err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
+            if abs(err) < trigger:
+                return
         ok, nearest = self.rotation_clear()
         if not ok:
-            rospy.logwarn("goal is %.0f deg off our heading but there is no room to spin in "
-                          "place (nearest blocked cell %s, needs > 0.21 m) - leaving it to DWA",
-                          math.degrees(err),
-                          "unknown" if nearest is None else "%.3f m" % nearest)
+            # One stale/noisy lethal cell is enough to block the spin; clear the non-static
+            # layers once and re-check before handing a 90+ deg turn to DWA.
+            try:
+                self.clear_srv()
+            except rospy.ServiceException:
+                pass
+            rospy.sleep(0.2)
+            ok, nearest = self.rotation_clear()
+        if not ok:
+            rospy.logwarn(
+                "goal is %.0f deg off our heading but there is no room to spin in "
+                "place (nearest blocked cell %s, needs > 0.22 m) - leaving it to DWA",
+                math.degrees(err),
+                "unknown" if nearest is None else "%.3f m" % nearest,
+            )
             return
-        rospy.loginfo("turning in place toward the goal first (%.0f deg off)", math.degrees(err))
-        direction = 1.0 if err > 0 else -1.0     # decide once: no left/right dithering
+        rospy.loginfo(
+            "turning in place toward the goal first (%.0f deg off)", math.degrees(err)
+        )
+        direction = 1.0 if err > 0 else -1.0  # decide once: no left/right dithering
         t0, rate = rospy.Time.now(), rospy.Rate(20)
         while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < max_s:
             pose = self._pose3()
@@ -422,14 +660,24 @@ class Mission:
             err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
             if abs(err) < tol:
                 break
-            w = direction * min(1.5, max(0.5, 1.8 * abs(err)))
+            # Ramp the rate with the error instead of slamming between 0.85 and 1.6 rad/s:
+            # still above the skid-steer deadband (0.35) but smoother at the end of the turn.
+            w = direction * min(1.30, max(0.55, 2.0 * abs(err)))
             self.cmd_pub.publish(Twist(angular=Vector3(0.0, 0.0, w)))
             rate.sleep()
-        self.cmd_pub.publish(Twist())            # stop before move_base takes over
+        self.cmd_pub.publish(Twist())  # stop before move_base takes over
 
-    def back_away_from_wall(self, timeout=10.0):
-        """Reverse out of the wall inflation band before navigation resumes."""
-        clear_dist = self.cfg["wall_standoff"] + 0.10
+    def _wall_dist_now(self):
+        """Distance (m) from base_link to the wall line, or None if the pose is unknown."""
+        pose = self._pose3()
+        if pose is None:
+            return None
+        return (self.wall_y - pose[1]) * (-self.own_side)
+
+    def back_away_from_wall(self, timeout=10.0, clear_dist=None):
+        """Reverse straight out of the wall band before navigation resumes."""
+        if clear_dist is None:
+            clear_dist = self.cfg["wall_standoff"] + 0.04
         yaw_goal = math.pi / 2 if self.own_side < 0 else -math.pi / 2
         rate, t0 = rospy.Rate(20), rospy.Time.now()
         while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < timeout:
@@ -443,13 +691,16 @@ class Mission:
                 yaw_err = wrap_angle(yaw_goal - pose[2])
                 # Keep backing away while correcting heading; spinning here could sweep the
                 # chassis into the wall, which is why the earlier in-place turn was blocked.
-                cmd = Twist(linear=Vector3(-0.10, 0.0, 0.0),
-                            angular=Vector3(0.0, 0.0,
-                                            max(-0.25, min(0.25, 1.5 * yaw_err))))
+                cmd = Twist(
+                    linear=Vector3(-0.18, 0.0, 0.0),
+                    angular=Vector3(0.0, 0.0, max(-0.40, min(0.40, 1.5 * yaw_err))),
+                )
                 self.cmd_pub.publish(cmd)
             rate.sleep()
         self.cmd_pub.publish(Twist())
-        rospy.logwarn("could not back away from wall to %.2f m after transfer", clear_dist)
+        rospy.logwarn(
+            "could not back away from wall to %.2f m after transfer", clear_dist
+        )
         return False
 
     def _pose3(self):
@@ -481,47 +732,188 @@ class Mission:
             except Exception:
                 pass
             s = self.cmd_stats
-            rospy.logwarn("goal (%.2f, %.2f) FAILED: %s | move_base: %s '%s' | robot moved %.2f m, "
-                          "turned %s net, %.2f m still to go, now at (%.2f, %.2f) | cmd_vel: "
-                          "%d msgs, linear.x in [%.2f, %.2f], max |angular.z| %.2f",
-                          gx, gy, reason, state, text, moved, turned, left, cur[0], cur[1],
-                          s["n"], s["min_lin"], s["max_lin"], s["max_ang"])
+            rospy.logwarn(
+                "goal (%.2f, %.2f) FAILED: %s | move_base: %s '%s' | robot moved %.2f m, "
+                "turned %s net, %.2f m still to go, now at (%.2f, %.2f) | cmd_vel: "
+                "%d msgs, linear.x in [%.2f, %.2f], max |angular.z| %.2f",
+                gx,
+                gy,
+                reason,
+                state,
+                text,
+                moved,
+                turned,
+                left,
+                cur[0],
+                cur[1],
+                s["n"],
+                s["min_lin"],
+                s["max_lin"],
+                s["max_ang"],
+            )
         else:
-            rospy.logwarn("goal (%.2f, %.2f) FAILED: %s | move_base: %s '%s' | robot pose unknown",
-                          gx, gy, reason, state, text)
+            rospy.logwarn(
+                "goal (%.2f, %.2f) FAILED: %s | move_base: %s '%s' | robot pose unknown",
+                gx,
+                gy,
+                reason,
+                state,
+                text,
+            )
+
+    def _spot_cost(self, x, y):
+        """Global costmap cost at (x, y) in 0..100, or 50 if unavailable."""
+        gc = self.gcost
+        if gc is None:
+            return 0
+        res = gc.info.resolution
+        ci = int((x - gc.info.origin.position.x) / res)
+        ri = int((y - gc.info.origin.position.y) / res)
+        if 0 <= ri < gc.info.height and 0 <= ci < gc.info.width:
+            v = gc.data[ri * gc.info.width + ci]
+            return 50 if v < 0 else int(v)
+        return 100
+
+    def _pick_clear_pose(self, candidates, rx, ry, check_fn=None):
+        """Pick the cleanest clear, reachable candidate (lowest obstacle cost & best clearance)."""
+        obs = self.current_obstacles()
+        scored = []
+        seen = set()
+        for cx, cy in candidates:
+            spot = self.clear_spot((cx, cy))
+            if spot is None:
+                continue
+            key = (round(spot[0], 2), round(spot[1], 2))
+            if key in seen:
+                continue
+            seen.add(key)
+            if check_fn is not None and not check_fn(cx, cy, spot):
+                continue
+            if not self.reachable(rx, ry, spot[0], spot[1]):
+                continue
+            cost = self._spot_cost(spot[0], spot[1])
+            dist = math.hypot(spot[0] - rx, spot[1] - ry)
+            obs_clr = (
+                min((math.hypot(spot[0] - ox, spot[1] - oy) - r for ox, oy, r in obs), default=1.0)
+            )
+            obs_pen = 60.0 * max(0.0, 0.26 - obs_clr)
+            scored.append((2.0 * cost + obs_pen + 1.5 * dist, spot))
+        if not scored:
+            return None
+        scored.sort(key=lambda item: item[0])
+        return scored[0][1]
+
+    def _cube_clearance(self, x, y, ignore=()):
+        """Distance (m) from (x, y) to the nearest cube we must not drive over."""
+        return min(
+            (
+                math.hypot(x - c["x"], y - c["y"])
+                for c in self.cubes
+                if c["id"] not in ignore and c["id"] not in self.transferred
+            ),
+            default=9.0,
+        )
+
+    def _escape_to_open_space(self):
+        """Drive to a wide-open interior hub to break out of corner/wall traps."""
+        rx, ry = self.robot_xy()
+        y_mid = self.wall_y + self.own_side * 0.65
+        hubs = [(0.0, y_mid), (-0.45, y_mid), (0.45, y_mid), (0.0, self.wall_y + self.own_side * 0.85)]
+        spot = self._pick_clear_pose(
+            hubs, rx, ry,
+            check_fn=lambda _x, _y, s: math.hypot(s[0] - rx, s[1] - ry) >= 0.30,
+        )
+        if spot is None:
+            return False
+        rospy.logwarn("escaping trapped pocket toward open hub (%.2f, %.2f)", spot[0], spot[1])
+        yaw = math.atan2(spot[1] - ry, spot[0] - rx)
+        return self.goto(spot[0], spot[1], yaw, timeout=25.0, reach_dist=0.25)
 
     # -- main loop -------------------------------------------------------
     def run(self):
         rospy.loginfo("waiting for move_base ...")
         self.mb.wait_for_server()
+        t_wait = rospy.Time.now()
+        while not rospy.is_shutdown() and (self.map is None or self.gcost is None):
+            if (rospy.Time.now() - t_wait).to_sec() > 8.0:
+                break
+            rospy.sleep(0.2)
         state = "SELECT"
         cube = None
         cube_is_held = False
+        wall_fails = 0
+        nav_failed = False
         while not rospy.is_shutdown():
-            if self.explored_at is None:   # stay quiet while idling
+            if self.explored_at is None:  # stay quiet while idling
                 rospy.loginfo("state: %s", state)
             if state == "SELECT":
-                cube = select_cube(self.cubes, self.robot_xy(), self.own_side,
-                                   self.current_obstacles(), self.failures, self.wall_y,
-                                   self.cfg["max_grasp_retries"] + 1)
+                avail = [c for c in self.cubes if c["id"] not in self.transferred]
+                _now = rospy.Time.now().to_sec()
+                _ready = [c for c in avail if _now >= self.cooldown.get(c["id"], 0.0)]
+                if len(_ready) < len(avail):
+                    rospy.loginfo("skipping for now (cooling down after failed approach): %s",
+                                  ", ".join(c["id"] for c in avail if c not in _ready))
+                avail = _ready
+                cube = select_cube(
+                    avail,
+                    self.robot_xy(),
+                    self.own_side,
+                    self.current_obstacles(),
+                    self.failures,
+                    self.wall_y,
+                    self.cfg["max_grasp_retries"] + 1,
+                )
                 self.target_pub.publish(String(data=cube["id"] if cube else ""))
+                self.target_id = cube["id"] if cube else None
                 if cube is None:
                     state = "EXPLORE"
                 else:
                     self.explored_at = None
-                    rospy.loginfo("target %s (%s) at (%.2f, %.2f)", cube["id"], cube["color"],
-                                  cube["x"], cube["y"])
+                    rospy.loginfo(
+                        "target %s (%s) at (%.2f, %.2f)",
+                        cube["id"],
+                        cube["color"],
+                        cube["x"],
+                        cube["y"],
+                    )
                     state = "GOTO_CUBE"
 
             elif state == "EXPLORE":
+                uncollected = [
+                    c for c in self.cubes
+                    if on_own_side(c, self.own_side, self.wall_y)
+                    and c["id"] not in self.transferred
+                ]
                 if not self.explore_once():
-                    if self.explore_reached == 0 and self.explore_retries < 2:
+                    if uncollected:
+                        rospy.logwarn(
+                            "%d cube(s) still on own side (%s); clearing retry counts and "
+                            "repositioning to open area",
+                            len(uncollected),
+                            ", ".join(c["id"] for c in uncollected),
+                        )
+                        self.failures.clear()
+                        try:
+                            self.clear_srv()
+                        except rospy.ServiceException:
+                            pass
+                        self._escape_nudge()
+                        if not self._escape_to_open_space():
+                            self.patrol_once()
+                        rospy.sleep(0.5)
+                        state = "SELECT"
+                        continue
+                    if (self.explore_reached == 0 and not self.transferred
+                            and self.explore_retries < 2):
                         # Every goal failed: that is a navigation problem, not a finished
                         # exploration. Clear stale costmap data and the blacklist, retry.
                         self.explore_retries += 1
-                        rospy.logerr("no frontier goal was reached (%d failed) - clearing costmaps "
-                                     "and retrying (%d/2)", len(self.frontier_blacklist),
-                                     self.explore_retries)
+                        rospy.logerr(
+                            "no frontier goal was reached (%d failed) - clearing costmaps "
+                            "and retrying (%d/2)",
+                            len(self.frontier_blacklist),
+                            self.explore_retries,
+                        )
                         try:
                             self.clear_srv()
                         except rospy.ServiceException:
@@ -529,10 +921,12 @@ class Mission:
                         self.frontier_blacklist = []
                         state = "SELECT"
                         continue
-                    if self.explore_reached == 0:
+                    if self.explore_reached == 0 and not self.transferred:
                         # Never quit: keep trying from a clean state every 10 s.
-                        rospy.logerr("NAVIGATION FAILURE: 0 goals reached, so exploration did NOT "
-                                     "finish. See the 'FAILED' lines above. Retrying in 10 s.")
+                        rospy.logerr(
+                            "NAVIGATION FAILURE: 0 goals reached, so exploration did NOT "
+                            "finish. See the 'FAILED' lines above. Retrying in 10 s."
+                        )
                         self.explore_retries = 0
                         self.frontier_blacklist = []
                         rospy.sleep(10.0)
@@ -543,9 +937,12 @@ class Mission:
                         # our side of the arena and re-check frontiers once per minute.
                         now = rospy.Time.now().to_sec()
                         if self.explored_at is None:
-                            rospy.loginfo("exploration finished: %d goals reached, no frontiers "
-                                          "left (%d skipped) - switching to patrol for new cubes",
-                                          self.explore_reached, len(self.frontier_blacklist))
+                            rospy.loginfo(
+                                "exploration finished: %d goals reached, no frontiers "
+                                "left (%d skipped) - switching to patrol for new cubes",
+                                self.explore_reached,
+                                len(self.frontier_blacklist),
+                            )
                             self.explored_at = now
                         elif now - self.explored_at > 60.0:
                             self.frontier_blacklist = []
@@ -557,12 +954,73 @@ class Mission:
                 state = "SELECT"
 
             elif state == "GOTO_CUBE":
-                # Approach from the robot's current bearing, stopping cube_standoff short.
+                # Evaluate 8 approach angles around the cube and pick the cleanest spot.
                 rx, ry = self.robot_xy()
-                yaw = math.atan2(cube["y"] - ry, cube["x"] - rx)
+                base_yaw = math.atan2(cube["y"] - ry, cube["x"] - rx)
                 off = self.cfg["cube_standoff"]
-                ok = self.goto(cube["x"] - off * math.cos(yaw), cube["y"] - off * math.sin(yaw),
-                               yaw, watch_cube=cube["id"])
+                a_cfg = self.cfg["arena"]
+                hx = a_cfg["half_width_x"] - 0.25
+                y_lo = self.wall_y - a_cfg["depth_per_side"] + 0.25 if self.own_side < 0 else self.wall_y + 0.22
+                y_hi = self.wall_y - 0.22 if self.own_side < 0 else self.wall_y + a_cfg["depth_per_side"] - 0.25
+                degs = [0, 45, -45, 90, -90, 135, -135, 180]
+                fail_n = self.failures.get(cube["id"], 0)
+                if fail_n:
+                    shift = fail_n % len(degs)
+                    degs = degs[shift:] + degs[:shift]
+                cands = []
+                for deg in degs:
+                    th = base_yaw + math.radians(deg)
+                    cx = max(-hx, min(hx, cube["x"] - off * math.cos(th)))
+                    cy = max(y_lo, min(y_hi, cube["y"] - off * math.sin(th)))
+                    cands.append((cx, cy))
+                spot = self._pick_clear_pose(
+                    cands, rx, ry,
+                    check_fn=lambda _cx, _cy, s: (
+                        0.16 <= math.hypot(cube["x"] - s[0], cube["y"] - s[1]) <= 0.42
+                        # Never park the chassis on top of another cube: its inflated cells
+                        # would end up inside our footprint and DWA would freeze there.
+                        and self._cube_clearance(s[0], s[1], (cube["id"],)) >= 0.28
+                    ),
+                )
+                if spot is None:
+                    # Every approach is boxed in by other cubes/obstacles. Take the least-bad
+                    # candidate, but refuse a spot that is still on top of another cube.
+                    spot = max(
+                        cands,
+                        key=lambda p: self._cube_clearance(p[0], p[1], (cube["id"],)),
+                    )
+                    clr = self._cube_clearance(spot[0], spot[1], (cube["id"],))
+                    if clr < 0.24 or self._spot_cost(spot[0], spot[1]) >= 99:
+                        rospy.logwarn(
+                            "no safe approach to %s: nearest other cube %.2f m - skipping",
+                            cube["id"],
+                            clr,
+                        )
+                        # Treat it like a failed approach so RECOVER nudges/escapes and
+                        # eventually penalises this cube instead of retrying it forever.
+                        nav_failed = True
+                        state = "RECOVER"
+                        continue
+                    rospy.logwarn(
+                        "no fully clear approach to %s; using best-effort spot (%.2f, %.2f)",
+                        cube["id"],
+                        spot[0],
+                        spot[1],
+                    )
+                gx, gy = spot
+                yaw = math.atan2(cube["y"] - gy, cube["x"] - gx)
+                ok = self.goto(
+                    gx,
+                    gy,
+                    yaw,
+                    watch_cube=cube["id"],
+                    reach_dist=0.12,
+                    reach_yaw_tol=0.45,
+                    ready_when=lambda cid=cube["id"]: self._cube_in_pick_range(cid),
+                )
+                if ok:
+                    self.nav_fails_here = 0
+                nav_failed = not ok
                 state = "PICK" if ok else "RECOVER"
 
             elif state == "PICK":
@@ -571,16 +1029,52 @@ class Mission:
                 except rospy.ServiceException:
                     ok = False
                 cube_is_held = ok
+                wall_fails = 0
+                nav_failed = False
                 state = "GOTO_WALL" if ok else "RECOVER"
 
             elif state == "GOTO_WALL":
-                x, y, yaw = wall_transfer_pose((cube["x"], cube["y"]), self.own_side,
-                                               self.wall_y, self.cfg["wall_standoff"])
+                x, y, yaw = wall_transfer_pose(
+                    (cube["x"], cube["y"]),
+                    self.own_side,
+                    self.wall_y,
+                    self.cfg["wall_standoff"],
+                )
+                rx, ry = self.robot_xy()
+                hx = self.cfg["arena"]["half_width_x"] - 0.55
+                # Pick a clear, reachable spot along the wall; rotate candidates on retries.
+                xs = [max(-hx, min(hx, x)), 0.0, max(-hx, min(hx, x - 0.4)),
+                      max(-hx, min(hx, x + 0.4)), -0.55, 0.55, -0.85, 0.85]
+                if wall_fails:
+                    shift = wall_fails % len(xs)
+                    xs = xs[shift:] + xs[:shift]
+                spot = self._pick_clear_pose(
+                    [(cx, y) for cx in xs], rx, ry,
+                    check_fn=lambda _cx, _cy, s: (
+                        abs(s[1] - self.wall_y) >= self.cfg["wall_standoff"] - 0.05
+                        and all(
+                            math.hypot(s[0] - c["x"], s[1] - c["y"]) >= 0.25
+                            for c in self.cubes
+                            if c["id"] != cube["id"] and c["id"] not in self.transferred
+                        )
+                    ),
+                )
+                gx, gy = spot if spot is not None else (x, y)
+                # Never start (or retry) a wall approach from inside the wall band: spinning there
+                # scrapes the real wall and the planner's start cell is already inflated.
+                wd0 = self._wall_dist_now()
+                if wd0 is not None and wd0 < 0.38:
+                    self.back_away_from_wall(clear_dist=0.46)
                 # Close enough is enough (DWA dithers inside the wall's inflation band); then
-                # square up to the wall, which the transfer needs.
-                ok = self.goto(x, y, yaw, reach_dist=0.15)
+                # square up straight toward the wall, which the transfer needs.
+                ok = self.goto(gx, gy, yaw, reach_dist=0.14)
                 if ok:
-                    self.face(x, self.wall_y, trigger=0.15, tol=0.15)
+                    rx_now = (self._safe_xy() or (gx, gy))[0]
+                    self.face(rx_now, self.wall_y, trigger=0.15, tol=0.10)
+                    self.nav_fails_here = 0
+                else:
+                    wall_fails += 1
+                nav_failed = not ok
                 state = "TRANSFER" if ok else "RECOVER"
 
             elif state == "TRANSFER":
@@ -591,15 +1085,22 @@ class Mission:
                 if ok:
                     cube_is_held = False
                     self.score_log.append(cube["id"])
-                    # Never pick the same cube again (with the stub arm it stays where it is).
-                    self.failures[cube["id"]] = 99
-                    rospy.loginfo("transferred %s (%d total)", cube["id"], len(self.score_log))
+                    self.transferred.add(cube["id"])
+                    self.failures.pop(cube["id"], None)
+                    self.nav_fail_count.pop(cube["id"], None)
+                    self.cooldown.pop(cube["id"], None)
+                    rospy.loginfo(
+                        "transferred %s (%d total)", cube["id"], len(self.score_log)
+                    )
                     self.back_away_from_wall()
                     try:
                         self.clear_srv()
                         rospy.loginfo("cleared navigation costmaps after transfer")
                     except rospy.ServiceException as e:
-                        rospy.logwarn("could not refresh costmaps after transfer: %s", e)
+                        rospy.logwarn(
+                            "could not refresh costmaps after transfer: %s", e
+                        )
+                nav_failed = False
                 state = "SELECT" if ok else "RECOVER"
 
             elif state == "RECOVER":
@@ -607,13 +1108,39 @@ class Mission:
                     holding = self.holding_srv().success
                 except rospy.ServiceException:
                     holding = cube_is_held
-                if cube and not holding:
-                    self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
                 try:
                     self.stow_srv()
                 except rospy.ServiceException:
                     pass
                 self.mb.cancel_all_goals()
+                self.mb.wait_for_result(rospy.Duration(0.3))
+                if nav_failed:
+                    self._escape_nudge()
+                    try:
+                        self.clear_srv()
+                    except rospy.ServiceException:
+                        pass
+                cur_xy = self._safe_xy()
+                escaped_pocket = False
+                if nav_failed and cur_xy is not None:
+                    if self.stuck_pos and math.hypot(cur_xy[0] - self.stuck_pos[0], cur_xy[1] - self.stuck_pos[1]) < 0.35:
+                        self.nav_fails_here += 1
+                    else:
+                        self.nav_fails_here = 1
+                        self.stuck_pos = cur_xy
+                    if self.nav_fails_here >= 2:
+                        self._escape_to_open_space()
+                        self.nav_fails_here = 0
+                        self.stuck_pos = None
+                        escaped_pocket = True
+                if cube and not holding:
+                    if not escaped_pocket:
+                        self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
+                    if nav_failed:
+                        n = self.nav_fail_count.get(cube["id"], 0) + 1
+                        self.nav_fail_count[cube["id"]] = n
+                        self.cooldown[cube["id"]] = rospy.Time.now().to_sec() + min(240.0, 45.0 * n)
+                nav_failed = False
                 cube_is_held = holding
                 state = "GOTO_WALL" if holding and cube else "SELECT"
 

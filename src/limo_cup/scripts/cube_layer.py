@@ -12,7 +12,7 @@ import json
 import math
 
 
-def cube_points(cubes, target_id, ring=0.03, z=0.05):
+def cube_points(cubes, target_id, ring=0.004, z=0.05):
     """Obstacle points (x, y, z): a small ring of 4 points around each non-target cube, so the
     marked cell survives costmap resolution rounding."""
     pts = []
@@ -58,7 +58,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--test":
         cs = [{"id": "a", "x": 1.0, "y": -1.0}, {"id": "b", "x": -0.5, "y": -0.2}]
         p = cube_points(cs, "a")
-        assert len(p) == 4 and all(abs(x + 0.5) <= 0.031 and abs(y + 0.2) <= 0.031 for x, y, _ in p)
+        assert len(p) == 4 and all(abs(x + 0.5) <= 0.016 and abs(y + 0.2) <= 0.016 for x, y, _ in p)
         assert len(cube_points(cs, None)) == 8 and cube_points([], None) == []
         print("cube_layer ok")
     else:

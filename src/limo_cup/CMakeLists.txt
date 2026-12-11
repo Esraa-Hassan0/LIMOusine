@@ -22,6 +22,8 @@ catkin_install_python(PROGRAMS
   scripts/sim_cube_oracle.py
   scripts/costmap_probe.py
   scripts/virtual_wall.py
+  scripts/scan_self_filter.py
+  scripts/diag_blocked.py
   scripts/arm_controller.py
   scripts/arm_kinematics.py
   scripts/arm_demo.py
