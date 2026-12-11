@@ -9,7 +9,7 @@ local_costmap:
   width: 4.0
   height: 4.0
   resolution: 0.05           # Meters per cell (matches gmapping delta; ~3x lighter than 0.03)
-  footprint_padding: 0.0
+  footprint_padding: 0.015
   obstacle_layer:
     observation_sources: laser_scan virtual_wall
   plugins:
