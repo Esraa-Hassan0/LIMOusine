@@ -46,13 +46,15 @@ class CubeDetector:
         self.depth = None
         self.tracks = {}   # id -> dict(color, x, y, last_seen)
         self.next_id = 0
-        self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
+        self.assoc_dist = rospy.get_param("~assoc_dist", 0.18)
         self.forget_after = rospy.get_param("~forget_after", 30.0)
+        self.in_view_forget = rospy.get_param("~in_view_forget", 2.0)
         self.map_frame = rospy.get_param("~map_frame", robot_cfg.map_frame())
         with open(rospy.get_param("~config")) as f:
             arena_cfg = yaml.safe_load(f)
         self.own_side = robot_cfg.own_side(arena_cfg)
         self.wall_y = arena_cfg["arena"]["wall_y"]
+        self.cube_z = arena_cfg.get("cube_size", 0.03) / 2.0
 
         rospy.Subscriber(rospy.get_param("~info_topic", "limo/color/camera_info"),
                          CameraInfo, self._info_cb, queue_size=1)
@@ -79,6 +81,7 @@ class CubeDetector:
         fx, fy = self.cam.K[0], self.cam.K[4]
         cx, cy = self.cam.K[2], self.cam.K[5]
         now = rospy.Time.now().to_sec()
+        seen_ids = set()
 
         for color, ranges in HSV_RANGES.items():
             mask = np.zeros(hsv.shape[:2], np.uint8)
@@ -91,6 +94,8 @@ class CubeDetector:
                     continue
                 m = cv2.moments(c)
                 u, v = int(m["m10"] / m["m00"]), int(m["m01"] / m["m00"])
+                if not (0 <= v < depth.shape[0] and 0 <= u < depth.shape[1]):
+                    continue
                 z = float(depth[v, u])
                 if not math.isfinite(z) or z <= 0.05:
                     continue
@@ -111,14 +116,54 @@ class CubeDetector:
                     except Exception as e:  # tf not ready yet
                         rospy.logwarn_throttle(5, "tf failed: %s", e)
                         continue
-                self._update_track(color, pm.pose.position.x, pm.pose.position.y, now)
+                tid = self._update_track(color, pm.pose.position.x, pm.pose.position.y, now)
+                seen_ids.add(tid)
 
-        self.tracks = {k: t for k, t in self.tracks.items()
-                       if now - t["last_seen"] < self.forget_after}
+        self._prune_tracks(seen_ids, depth, msg.header, fx, fy, cx, cy, now)
         self.pub.publish(String(json.dumps(
             [{"id": k, "color": t["color"], "x": t["x"], "y": t["y"]}
              for k, t in self.tracks.items()
              if (t["y"] - self.wall_y) * self.own_side > 0])))
+
+    def _prune_tracks(self, seen_ids, depth, cam_hdr, fx, fy, cx, cy, now):
+        h, w = depth.shape[:2]
+        keep = {}
+        for k, t in self.tracks.items():
+            if now - t["last_seen"] >= self.forget_after:
+                continue
+            if k in seen_ids:
+                t["in_view_since"] = None
+                keep[k] = t
+                continue
+            in_view_clear = False
+            try:
+                pm = PoseStamped()
+                pm.header.frame_id = self.map_frame
+                pm.header.stamp = cam_hdr.stamp
+                pm.pose.position.x, pm.pose.position.y, pm.pose.position.z = t["x"], t["y"], self.cube_z
+                pm.pose.orientation.w = 1.0
+                pc = self.tf.transform(pm, cam_hdr.frame_id, rospy.Duration(0.05))
+                Z = pc.pose.position.z
+                if 0.40 <= Z <= 2.8:
+                    u = int(round(fx * pc.pose.position.x / Z + cx))
+                    v = int(round(fy * pc.pose.position.y / Z + cy))
+                    if 40 <= u < w - 40 and 40 <= v < h - 40:
+                        d_meas = float(depth[v, u])
+                        if math.isfinite(d_meas) and d_meas >= Z - 0.12:
+                            in_view_clear = True
+            except Exception:
+                # TF unavailable at image stamp: keep track without starting the in-view timer.
+                keep[k] = t
+                continue
+            if in_view_clear:
+                if t.get("in_view_since") is None:
+                    t["in_view_since"] = now
+                if now - t["in_view_since"] >= self.in_view_forget:
+                    continue
+            else:
+                t["in_view_since"] = None
+            keep[k] = t
+        self.tracks = keep
 
     def _update_track(self, color, x, y, now):
         best, best_d = None, self.assoc_dist
@@ -129,10 +174,12 @@ class CubeDetector:
         if best is None:
             best = "cube_%d" % self.next_id
             self.next_id += 1
-            self.tracks[best] = {"color": color, "x": x, "y": y, "last_seen": now}
+            self.tracks[best] = {"color": color, "x": x, "y": y, "last_seen": now, "in_view_since": None}
         else:  # low-pass filter the position
             t = self.tracks[best]
             t["x"], t["y"], t["last_seen"] = 0.7 * t["x"] + 0.3 * x, 0.7 * t["y"] + 0.3 * y, now
+            t["in_view_since"] = None
+        return best
 
 
 if __name__ == "__main__":

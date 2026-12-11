@@ -124,10 +124,18 @@ def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.1
     return max(vals), sum(vals) / len(vals)
 
 
-def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
-    """Choose a short recovery (vx, wz) that maximizes clearance from lethal costmap cells."""
+def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1,
+                      avoid_pts=(), avoid_radius=0.26):
+    """Choose a short recovery (vx, wz) maximizing clearance from lethal cells and `avoid_pts`."""
     init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6, thresh=100)
     init_clear = 0.6 if init_clear is None else init_clear
+    avoid_pts = tuple(avoid_pts)
+    avoid_cap = avoid_radius + 0.10
+    init_avoid = min(
+        (math.hypot(x - ax, y - ay) for ax, ay in avoid_pts),
+        default=avoid_cap,
+    )
+    init_avoid_c = min(init_avoid, avoid_cap)
     cands = (
         (0.18, 0.0),
         (-0.18, 0.0),
@@ -144,6 +152,7 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
     for vx, wz in cands:
         px, py, pyaw = x, y, yaw
         mid_max = 0
+        min_avoid = avoid_cap
         for step in range(5):
             pyaw += wz * dt
             px += vx * math.cos(pyaw) * dt
@@ -151,12 +160,24 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
             sm, _ = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
             if step < 4:
                 mid_max = max(mid_max, sm)
+            if avoid_pts:
+                d_av = min(math.hypot(px - ax, py - ay) for ax, ay in avoid_pts)
+                if d_av < min_avoid:
+                    min_avoid = d_av
         end_max, end_mean = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
         end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6, thresh=100)
         end_clear = 0.6 if end_clear is None else end_clear
+        avoid_score = 0.0
+        if avoid_pts:
+            end_avoid = min(math.hypot(px - ax, py - ay) for ax, ay in avoid_pts)
+            avoid_score = (
+                20.0 * (min(end_avoid, avoid_cap) - init_avoid_c)
+                - 25.0 * max(0.0, avoid_radius - min_avoid)
+            )
         score = (
             16.0 * (end_clear - init_clear)
             + 6.0 * end_clear
+            + avoid_score
             - 0.08 * end_max
             - 0.04 * end_mean
             - 0.015 * mid_max
@@ -228,4 +249,8 @@ if __name__ == "__main__":
     ca[18:23, 21:24] = 100
     vx2, wz2 = best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0)
     assert vx2 < 0, (vx2, wz2)
+    # Non-target cube straight ahead on empty costmap -> back away (vx < 0)
+    vx3, wz3 = best_escape_twist(np.zeros((40, 40), dtype=np.int16), 0.1, (0, 0), 2.0, 2.0, 0.0,
+                                 avoid_pts=((2.18, 2.0),))
+    assert vx3 < 0, (vx3, wz3)
     print("best_escape_twist ok")

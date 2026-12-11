@@ -35,7 +35,7 @@ inflation_layer:
   # global path ran 0.14 m from obstacles (cost ~220, still 'free') where the footprint edge already
   # touches the inscribed band -> 'DWA planner failed to produce path'. A wider, gentler band makes
   # navfn keep ~0.25 m from obstacles wherever the arena allows it.
-  inflation_radius: 0.25
+  inflation_radius: 0.28
   cost_scaling_factor: 4.5
 
 static_layer:
