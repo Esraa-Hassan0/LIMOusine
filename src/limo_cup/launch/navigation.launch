@@ -79,11 +79,13 @@
     <param name="controller_frequency" value="10.0"/>
     <!-- Re-plan twice as often so a fresh path is ready before DWA runs out of options. -->
     <param name="planner_frequency" value="2.0"/>
-    <param name="planner_patience" value="5.0"/>
-    <param name="controller_patience" value="10.0"/>
-    <!-- Give the FSM's costmap-aware recovery a chance before move_base gives up. -->
-    <param name="oscillation_timeout" value="10.0"/>
-    <param name="oscillation_distance" value="0.20"/>
+    <param name="planner_patience" value="3.0"/>
+    <!-- Give up on a stuck goal after 3 s (was 10): mission_fsm.back_out() reverses along the
+         trail and re-sends it. move_base's own recoveries are off, they only added dead time. -->
+    <param name="controller_patience" value="5.0"/>
+    <param name="oscillation_timeout" value="12.0"/>
+    <param name="oscillation_distance" value="0.12"/>
+    <param name="recovery_behavior_enabled" value="false"/>
     <!-- A blind full rotation near a wall is unsafe; mission_fsm does a costmap-aware nudge. -->
     <param name="clearing_rotation_allowed" value="false"/>
     <!-- Recovery resets only the cells near the robot instead of the whole 3 m arena. -->
