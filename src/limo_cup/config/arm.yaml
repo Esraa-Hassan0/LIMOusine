@@ -70,20 +70,19 @@ poses:
   stow_r: 0.07           # tip held above the deck, inside the chassis outline
   stow_z_above_ground: 0.20
   carry_z_above_ground: 0.20
-  wall_clear_z: 0.15     # cube centre height while crossing the wall (wall is 0.10 m)
+  wall_clear_z: 0.30     # cube centre height while crossing the 0.25 m wall
   drop_z: 0.06           # cube centre height when released
-  drop_beyond_wall: 0.06 # arm-frame reach past the wall line at release (+0.03 m arm mount = ~8 cm real). Smaller =
-                         # the transfer works from farther away: window is 0.17-0.28 m instead of 0.17-0.24 m
+  drop_beyond_wall: 0.10 # arm-frame reach past the taller wall line before release
   tool_pitch_candidates_deg: [180, 165, 150, 135, 120, 105, 90]   # 180 = pointing straight down
 
 # ---- approach and docking (used by pick / transfer) ----
 dock:
   cube_r_des: 0.21        # fingertips-to-cube distance wanted before grasping
   cube_r_tol: 0.025
-  wall_dist: 0.235       # target base_link-to-wall-line distance (nose ~7 cm from the wall line)
-  wall_dist_tol: 0.015   # stop creeping inside this band around wall_dist
+  wall_dist: 0.220       # narrow target for the 0.25 m wall transfer
+  wall_dist_tol: 0.005   # mechanically verified reach window
   wall_dist_min: 0.20    # never accept closer than this (chassis nose is at 0.161, wall face at 0.025)
-  wall_dist_max: 0.27    # farthest distance at which transfer_plan() still has a solution (checked in code too)
+  wall_dist_max: 0.225   # maximum reach for the taller-wall 0.30 m crossing pose
   yaw_tol: 0.10          # rad (~6 deg). 0.05 was inside the pose noise and caused 30 s timeouts
   yaw_tol_final: 0.15    # rad: accept this when the dist is already in [min, max] (docking must not dither)
   creep_speed: 0.05

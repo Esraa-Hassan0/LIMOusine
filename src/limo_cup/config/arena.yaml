@@ -3,7 +3,7 @@ arena:
   half_width_x: 1.5      # arena spans x in [-1.5, 1.5] (3.0 m wide)
   depth_per_side: 1.5    # each area spans |y| in [0, 1.5] (1.5 m deep)
   wall_y: 0.0            # central dividing wall runs along x at y = 0
-  wall_height: 0.10
+  wall_height: 0.25            # matches the 0.25 m outer boundary walls
   wall_thickness: 0.05   # 5 cm central and outer walls
 
 # Our robot starts in the y < 0 area ("own" side). Cubes there hurt our score.
