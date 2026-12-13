@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <!-- Gazebo arena + ONE LIMO Cobot (LIMO Pro + myCobot 280 + gripper), old single-robot names
      (/cmd_vel, /limo/scan, /arm_ctrl ...). Two robots: full_dual.launch.
-     Self-contained: the robot is urdf/limo_cobot.xacro (primitive shapes, dimensions in
-     config/arm.yaml). It does NOT need the limo_description package. -->
+     Robot model: urdf/limo_cobot.xacro (dimensions in config/arm.yaml, meshes from
+     limo_description and limo_cup/meshes). -->
 <launch>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
   <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
