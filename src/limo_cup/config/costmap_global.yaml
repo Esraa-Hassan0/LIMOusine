@@ -16,7 +16,7 @@ global_costmap:
   inflation_layer:
     inflation_radius: 0.30
     cost_scaling_factor: 6.0
-  # Only the global map knows about the cubes (see costmap_common.yaml).
+  # Keep cube obstacles in the global route as well as the local controller map.
   obstacle_layer:
     observation_sources: laser_scan virtual_wall cube_layer
   plugins:

@@ -15,10 +15,9 @@ obstacle_layer:
   track_unknown_space: false
   combination_method: 1
   # Topics are RELATIVE so each robot's move_base reads its own; sensor frames come from headers.
-  # cube_layer is deliberately NOT listed here: the LOCAL costmap (what DWA checks the footprint
-  # against) must not contain the 3 cm cubes. A cube 14 cm from the chassis side put lethal cells
-  # inside the footprint, DWA then rejected every trajectory (even pure rotation) and the robot
-  # froze. The GLOBAL costmap re-adds it (costmap_global.yaml) so paths still route around cubes.
+  # Per-costmap observation_sources are set in costmap_global.yaml and costmap_local.yaml.
+  # Both include cube_layer so global planning and DWA can avoid non-target cubes. The selected
+  # target is removed from this cloud by cube_layer.py while the arm approaches it.
   observation_sources: laser_scan virtual_wall
   # inf_is_valid: infinite beams still clear stale cells along their ray.
   laser_scan: {data_type: LaserScan, topic: scan, marking: true, clearing: true, inf_is_valid: true}

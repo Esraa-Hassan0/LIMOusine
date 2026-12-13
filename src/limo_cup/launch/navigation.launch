@@ -80,8 +80,7 @@
     <!-- Re-plan twice as often so a fresh path is ready before DWA runs out of options. -->
     <param name="planner_frequency" value="2.0"/>
     <param name="planner_patience" value="3.0"/>
-    <!-- Give up on a stuck goal after 3 s (was 10): mission_fsm.back_out() reverses along the
-         trail and re-sends it. move_base's own recoveries are off, they only added dead time. -->
+    <!-- Give up on a stuck goal promptly; mission_fsm refreshes costmaps on a long stall. -->
     <param name="controller_patience" value="5.0"/>
     <param name="oscillation_timeout" value="12.0"/>
     <param name="oscillation_distance" value="0.12"/>

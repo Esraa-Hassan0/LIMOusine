@@ -1,6 +1,7 @@
 max_vel_x: 0.32
-# No reversing inside DWA (mission_fsm handles costmap-aware recovery); robot turns to face path.
-min_vel_x: 0.0
+# Allow a short, slow reverse sample so DWA can leave a tight spot if cube obstacles
+# block every forward/rotational trajectory. Forward motion remains the preferred path.
+min_vel_x: -0.10
 max_vel_y: 0.0
 min_vel_y: 0.0
 max_vel_trans: 0.32
