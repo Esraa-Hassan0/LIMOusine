@@ -1,5 +1,6 @@
 """Small pure-Python navigation helpers (no ROS), so they can be unit-tested."""
 import math
+import threading
 
 import numpy as np
 
@@ -124,24 +125,32 @@ def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.1
     return max(vals), sum(vals) / len(vals)
 
 
-def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
-    """Choose a short recovery (vx, wz) that maximizes clearance from lethal costmap cells."""
-    init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6, thresh=100)
+def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None,
+                      clearance_thresh=90):
+    """Choose a short recovery (vx, wz) that increases clearance from obstacle cost bands.
+
+    veto(vx, wz) -> True rejects a candidate (e.g. it would hit a cube, which the costmap does
+    not contain). When a veto is given and EVERY candidate is rejected, returns None."""
+    init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6,
+                                 thresh=clearance_thresh)
     init_clear = 0.6 if init_clear is None else init_clear
     cands = (
-        (0.18, 0.0),
-        (-0.18, 0.0),
-        (0.16, 0.90),
-        (0.16, -0.90),
-        (-0.16, 0.90),
-        (-0.16, -0.90),
-        (0.0, 1.10),
-        (0.0, -1.10),
+        (0.12, 0.0),
+        (-0.12, 0.0),
+        (0.11, 0.60),
+        (0.11, -0.60),
+        (-0.11, 0.60),
+        (-0.11, -0.60),
+        (0.0, 0.65),
+        (0.0, -0.65),
     )
     best_score = -1e9
     best_cmd = (-0.16, 0.0)
+    found = False
     dt = dur / 5.0
     for vx, wz in cands:
+        if veto is not None and veto(vx, wz):
+            continue
         px, py, pyaw = x, y, yaw
         mid_max = 0
         for step in range(5):
@@ -152,7 +161,8 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
             if step < 4:
                 mid_max = max(mid_max, sm)
         end_max, end_mean = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
-        end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6, thresh=100)
+        end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6,
+                                    thresh=clearance_thresh)
         end_clear = 0.6 if end_clear is None else end_clear
         score = (
             16.0 * (end_clear - init_clear)
@@ -166,7 +176,146 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1):
         if score > best_score:
             best_score = score
             best_cmd = (vx, wz)
+            found = True
+    if veto is not None and not found:
+        return None
     return best_cmd
+
+
+# ---------------------------------------------------------------------------------------------
+# Stuck recovery: back out along our own trail, never into a cube / the wall / a lethal cell
+# ---------------------------------------------------------------------------------------------
+FOOT_HX, FOOT_HY = 0.16, 0.11      # LIMO Pro chassis half-length / half-width (base_link centred)
+
+
+def rect_gap(pose, px, py, hx=FOOT_HX, hy=FOOT_HY):
+    """Distance (m) from the world point (px, py) to the chassis rectangle at pose=(x, y, yaw);
+    0 if the point is under the chassis. A 3 cm cube touches the chassis when this is ~0.015."""
+    a, l = to_robot_frame(pose, px, py)
+    return math.hypot(max(abs(a) - hx, 0.0), max(abs(l) - hy, 0.0))
+
+
+def predict_poses(pose, v, w, horizon=0.7, dt=0.1):
+    """Unicycle roll-out of the command (v m/s, w rad/s): the poses after dt, 2dt, ... horizon."""
+    x, y, th = pose
+    out = []
+    for _ in range(max(1, int(round(horizon / dt)))):
+        th += w * dt
+        x += v * math.cos(th) * dt
+        y += v * math.sin(th) * dt
+        out.append((x, y, th))
+    return out
+
+
+def motion_hits(pose, v, w, pts, horizon=0.7, dt=0.1, margin=0.03):
+    """Index into `pts` [(x, y), ...] of the first point the command (v, w) would drive the
+    chassis into (closer than `margin` AND closer than it is now), or None.
+    Points the robot is already next to but moving away from / sliding past are not flagged."""
+    if not pts or (abs(v) < 0.02 and abs(w) < 0.20):
+        return None
+    now = [rect_gap(pose, x, y) for x, y in pts]
+    for p in predict_poses(pose, v, w, horizon, dt):
+        for i, (x, y) in enumerate(pts):
+            g = rect_gap(p, x, y)
+            if g < margin and g < now[i] - 0.002:
+                return i
+    return None
+
+
+def wall_gap(pose, wall_y, own_side, hx=FOOT_HX, hy=FOOT_HY):
+    """Smallest distance from any chassis corner to the central wall line (own side only)."""
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    best = 9.0
+    for lx, ly in ((hx, hy), (hx, -hy), (-hx, hy), (-hx, -hy)):
+        wy = pose[1] + s * lx + c * ly
+        best = min(best, (wall_y - wy) * (-own_side))
+    return best
+
+
+def grid_motion_ok(cost, resolution, origin_xy, pose, v, w, horizon=0.6, dt=0.2, lethal=99):
+    """False if rolling out (v, w) puts the chassis outline on an inscribed/lethal cell that is
+    WORSE than where it is now (a robot that already sits in the band may reverse out of it)."""
+    cur, _ = _sample_footprint_cost(cost, resolution, origin_xy, pose[0], pose[1], pose[2])
+    for x, y, th in predict_poses(pose, v, w, horizon, dt):
+        m, _ = _sample_footprint_cost(cost, resolution, origin_xy, x, y, th)
+        if m >= lethal and m > cur:
+            return False
+    return True
+
+
+def reverse_cmd(pose, target_xy, v=0.10, k=1.6, wmax=0.45):
+    """(vx<0, wz) that drives the robot BACKWARDS toward target_xy (pure pursuit, reversed).
+    When the target is far off the rear axis the speed drops so the robot steers before it travels."""
+    a, l = to_robot_frame(pose, target_xy[0], target_xy[1])
+    e = wrap_angle(math.atan2(l, a) - math.pi)       # 0 when the target is straight behind
+    w = max(-wmax, min(wmax, k * e))
+    vx = -v * max(0.35, math.cos(e)) if abs(e) < 1.2 else -v * 0.35
+    return vx, w
+
+
+def seg_point_dist(a, b, p):
+    """Distance from point p to the segment a-b (all (x, y))."""
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def dedupe_cubes(cubes, radius=0.18, prefer=None):
+    """Merge duplicate detections: same colour closer than `radius` is ONE cube. The first in the
+    list wins (the detector lists older tracks first); `prefer` (a cube id, e.g. the current
+    target) always wins so a target is never merged away under the robot."""
+    order = sorted(cubes, key=lambda c: 0 if c.get("id") == prefer else 1)   # stable
+    kept = []
+    for c in order:
+        if any(k["color"] == c["color"] and math.hypot(k["x"] - c["x"], k["y"] - c["y"]) < radius
+               for k in kept):
+            continue
+        kept.append(c)
+    kept_ids = {k["id"] for k in kept}
+    return [c for c in cubes if c["id"] in kept_ids]
+
+
+class Trail:
+    """Breadcrumbs of where the robot has been, so a stall can be undone by driving back along them."""
+
+    def __init__(self, maxlen=400, min_step=0.04, min_turn=0.35):
+        self.pts, self.maxlen, self.min_step, self.min_turn = [], maxlen, min_step, min_turn
+        self._lock = threading.Lock()
+
+    def add(self, pose):
+        with self._lock:
+            if self.pts:
+                lx, ly, lyaw = self.pts[-1]
+                if (math.hypot(pose[0] - lx, pose[1] - ly) < self.min_step
+                        and abs(wrap_angle(pose[2] - lyaw)) < self.min_turn):
+                    return
+            self.pts.append((pose[0], pose[1], pose[2]))
+            if len(self.pts) > self.maxlen:
+                del self.pts[: len(self.pts) - self.maxlen]
+
+    def clear(self):
+        with self._lock:
+            self.pts = []
+
+    def retrace(self, cur_xy, max_len=0.6, spacing=0.08):
+        """Positions to drive back through, nearest first: the trail walked backwards, thinned to
+        `spacing`, until the path is `max_len` long."""
+        with self._lock:
+            pts = list(self.pts)
+        out, last, length = [], cur_xy, 0.0
+        for x, y, _ in reversed(pts):
+            d = math.hypot(x - last[0], y - last[1])
+            if d < spacing:
+                continue
+            length += d
+            out.append((x, y))
+            last = (x, y)
+            if length >= max_len:
+                break
+        return out
 
 
 if __name__ == "__main__":
@@ -229,3 +378,72 @@ if __name__ == "__main__":
     vx2, wz2 = best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0)
     assert vx2 < 0, (vx2, wz2)
     print("best_escape_twist ok")
+
+    # ---- stuck-recovery helpers ----
+    P0 = (0.0, 0.0, 0.0)
+    assert abs(rect_gap(P0, 0.5, 0.0) - 0.34) < 1e-9 and rect_gap(P0, 0.05, 0.02) == 0.0
+    assert abs(rect_gap(P0, 0.0, 0.25) - 0.14) < 1e-9
+    # driving straight at a cube: flagged only when it is within reach of the 0.7 s roll-out
+    assert motion_hits(P0, 0.45, 0.0, [(0.5, 0.0)]) == 0          # 0.315 m travel -> gap 0.025
+    assert motion_hits(P0, 0.20, 0.0, [(0.5, 0.0)]) is None
+    assert motion_hits(P0, 0.45, 0.0, [(0.5, 0.20)]) is None      # passes 9 cm to the side
+    assert motion_hits(P0, 0.20, 0.0, [(0.0, 0.13)]) is None      # already beside it, sliding past
+    assert motion_hits(P0, 0.0, 0.0, [(0.2, 0.0)]) is None        # not moving
+    # spinning in place sweeps the corners (0.194 m) over a cube 0.21 m to the side
+    assert motion_hits(P0, 0.0, 1.3, [(0.0, 0.21)]) == 0
+    assert motion_hits(P0, 0.0, 1.3, [(0.0, 0.30)]) is None
+    # backing AWAY from a cube it touches is fine, backing INTO one is not
+    assert motion_hits(P0, -0.14, 0.0, [(0.19, 0.0)], margin=0.05) is None
+    assert motion_hits(P0, -0.14, 0.0, [(-0.25, 0.0)], margin=0.05) == 0
+    print("motion_hits ok")
+    # wall: own side y<0, facing the wall (yaw +pi/2) 0.30 m away -> nose is 0.14 m from the wall line
+    assert abs(wall_gap((0.0, -0.30, math.pi / 2), 0.0, -1) - 0.14) < 1e-9
+    assert abs(wall_gap((0.0, 0.30, -math.pi / 2), 0.0, 1) - 0.14) < 1e-9
+    print("wall_gap ok")
+    # reverse pure pursuit: from an offset, back through a short curved trail, never driving forward
+    pose, tr = [0.0, 0.0, 0.0], [(-0.15, 0.02), (-0.30, 0.08), (-0.45, 0.20), (-0.55, 0.35)]
+    for _ in range(600):
+        while tr and math.hypot(tr[0][0] - pose[0], tr[0][1] - pose[1]) < 0.08:
+            tr.pop(0)
+        if not tr:
+            break
+        tgt = next((q for q in tr if math.hypot(q[0] - pose[0], q[1] - pose[1]) >= 0.10), tr[-1])
+        v, w = reverse_cmd(tuple(pose), tgt)
+        assert v < 0
+        pose[2] += w * 0.05
+        pose[0] += v * math.cos(pose[2]) * 0.05
+        pose[1] += v * math.sin(pose[2]) * 0.05
+    assert not tr, ("reverse pursuit did not finish the trail", pose, tr)
+    print("reverse_cmd ok")
+    # a robot sitting in the inscribed band may reverse out of it, but not deeper in
+    g = np.zeros((40, 40), dtype=np.int16)           # 0.05 m cells, origin (0, 0)
+    g[:, 30:] = 100                                  # lethal wall for x >= 1.5
+    assert grid_motion_ok(g, 0.05, (0, 0), (1.0, 1.0, 0.0), 0.14, 0.0)             # nose 0.34 m short
+    assert not grid_motion_ok(g, 0.05, (0, 0), (1.3, 1.0, 0.0), 0.30, 0.0)         # would drive in
+    assert grid_motion_ok(g, 0.05, (0, 0), (1.36, 1.0, 0.0), -0.14, 0.0)          # nose touching: back out
+    print("grid_motion_ok ok")
+    assert abs(seg_point_dist((0, 0), (1, 0), (0.5, 0.3)) - 0.3) < 1e-9
+    assert abs(seg_point_dist((0, 0), (1, 0), (2.0, 0.0)) - 1.0) < 1e-9
+    cs = [{"id": "cube_8", "color": "red", "x": 0.84, "y": 0.73},
+          {"id": "cube_9", "color": "red", "x": 0.99, "y": 0.78},      # duplicate track, 0.16 m away
+          {"id": "cube_3", "color": "blue", "x": 0.90, "y": 0.75},     # other colour: kept
+          {"id": "cube_4", "color": "red", "x": -0.5, "y": 0.5}]
+    assert [c["id"] for c in dedupe_cubes(cs)] == ["cube_8", "cube_3", "cube_4"]
+    assert [c["id"] for c in dedupe_cubes(cs, prefer="cube_9")] == ["cube_9", "cube_3", "cube_4"]
+    print("dedupe_cubes ok")
+    tr = Trail(min_step=0.04)
+    for i in range(11):
+        tr.add((0.1 * i, 0.0, 0.0))
+    tr.add((1.0, 0.0, 0.0))                          # duplicate pose: ignored
+    assert len(tr.pts) == 11
+    rt = tr.retrace((1.0, 0.0), max_len=0.35)
+    assert [round(p[0], 2) for p in rt] == [0.9, 0.8, 0.7, 0.6], rt   # newest first, stops at 0.35 m
+    assert Trail().retrace((0, 0)) == []
+    print("Trail ok")
+    # veto: every escape direction vetoed -> None; a partial veto changes the choice
+    ca = np.zeros((40, 40), dtype=np.int16)
+    ca[18:23, 21:24] = 100                            # obstacle straight ahead -> normally back away
+    assert best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0, veto=lambda a, b: True) is None
+    free = best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0, veto=lambda a, b: a < 0)
+    assert free is not None and free[0] >= 0, free
+    print("best_escape_twist veto ok")

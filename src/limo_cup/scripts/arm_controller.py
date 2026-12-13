@@ -384,7 +384,7 @@ class ArmController:
                 return True
             if abs(bearing) > 0.08 or bx <= 0:
                 w = clip(2.0 * bearing, -d["turn_speed"], d["turn_speed"])
-                self._drive(0.0, w if abs(w) >= 0.45 else math.copysign(0.45, w))
+                self._drive(0.0, w if abs(w) >= 0.40 else math.copysign(0.40, w))
             else:
                 v = clip(1.5 * err, -d["creep_speed"], d["creep_speed"])
                 if v < 0:
@@ -393,7 +393,7 @@ class ArmController:
                         self._stop()
                         rospy.logwarn("[arm] cube too close and reverse budget used up")
                         return False
-                self._drive(v, clip(1.2 * bearing, -0.30, 0.30))
+                self._drive(v, clip(1.2 * bearing, -0.25, 0.25))
             rate.sleep()
         self._stop()
         return False
@@ -445,7 +445,7 @@ class ArmController:
                     self._stop()
                     rospy.logwarn("[arm] reverse budget used up at %.3f m from the wall", dist)
                     break
-                self._drive(-0.08, clip(1.5 * yerr, -0.25, 0.25))
+                self._drive(-0.06, clip(1.5 * yerr, -0.20, 0.20))
                 prog_t = None
             elif not yaw_ok and dist < SAFE_SPIN:
                 # need to turn but too close to the wall to swing the corners: back out first
@@ -454,7 +454,7 @@ class ArmController:
                     self._stop()
                     rospy.logwarn("[arm] cannot back out far enough to turn (%.3f m)", dist)
                     break
-                self._drive(-0.08, clip(1.2 * yerr, -0.25, 0.25))
+                self._drive(-0.06, clip(1.2 * yerr, -0.20, 0.20))
                 prog_t = None
             elif not yaw_ok:
                 w = clip(1.8 * yerr, -d["turn_speed"], d["turn_speed"])
@@ -469,7 +469,7 @@ class ArmController:
                     boost = min(boost + 0.03, 0.10)      # not moving: deadband or light contact
                     prog_t, prog_d = now, dist
                 v = clip(1.2 * (dist - d["wall_dist"]), v_min, v_max) + boost
-                self._drive(min(v, 0.20), clip(1.5 * yerr, -0.30, 0.30))
+                self._drive(min(v, 0.12), clip(1.5 * yerr, -0.25, 0.25))
             rate.sleep()
         self._stop()
         if dist is not None and lo - 0.01 <= dist <= dmax and yerr is not None \

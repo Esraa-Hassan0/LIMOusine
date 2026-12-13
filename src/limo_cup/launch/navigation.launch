@@ -77,13 +77,14 @@
     <rosparam file="$(find limo_cup)/config/dwa_local_planner.yaml" command="load" ns="DWAPlannerROS"/>
     <param name="base_local_planner" value="dwa_local_planner/DWAPlannerROS"/>
     <param name="controller_frequency" value="10.0"/>
-    <!-- Re-plan twice as often so a fresh path is ready before DWA runs out of options. -->
-    <param name="planner_frequency" value="2.0"/>
-    <param name="planner_patience" value="5.0"/>
-    <param name="controller_patience" value="10.0"/>
-    <!-- Give the FSM's costmap-aware recovery a chance before move_base gives up. -->
-    <param name="oscillation_timeout" value="10.0"/>
-    <param name="oscillation_distance" value="0.20"/>
+    <!-- Keep the global path steady; the local costmap and DWA controller still update at 10 Hz. -->
+    <param name="planner_frequency" value="1.0"/>
+    <param name="planner_patience" value="3.0"/>
+    <!-- Give up on a stuck goal promptly; mission_fsm refreshes costmaps on a long stall. -->
+    <param name="controller_patience" value="5.0"/>
+    <param name="oscillation_timeout" value="12.0"/>
+    <param name="oscillation_distance" value="0.12"/>
+    <param name="recovery_behavior_enabled" value="false"/>
     <!-- A blind full rotation near a wall is unsafe; mission_fsm does a costmap-aware nudge. -->
     <param name="clearing_rotation_allowed" value="false"/>
     <!-- Recovery resets only the cells near the robot instead of the whole 3 m arena. -->

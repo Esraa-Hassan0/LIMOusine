@@ -115,18 +115,21 @@ class Arm:
         return None
 
     def transfer_plan(self, wall_dist):
-        """Waypoints for carrying a cube from the stow pose over the wall and releasing it.
+        """Lift on the near side, then cross above the wall and lower to release.
         wall_dist = base_link -> wall centre line. Tool pitch is constant along the motion."""
         p = self.poses
         beyond = wall_dist + p["drop_beyond_wall"]
         a = self.stow_point()
+        lift = (a[0], a[1], p["wall_clear_z"])
         over = (beyond, 0.0, p["wall_clear_z"])
         drop = (beyond, 0.0, p["drop_z"])
         for pitch in self.pitches:
-            cross = self.line(a, over, pitch)
+            raise_path = self.line(a, lift, pitch)
+            cross_path = self.line(lift, over, pitch)
             lower = self.line(over, drop, pitch)
-            if cross and lower:
-                return {"pitch": pitch, "stow": a, "over": over, "drop": drop,
+            if raise_path and cross_path and lower:
+                cross = raise_path + cross_path[1:]
+                return {"pitch": pitch, "stow": a, "lift": lift, "over": over, "drop": drop,
                         "cross": cross, "lower": lower}
         return None
 
@@ -181,12 +184,21 @@ def _self_test():
             assert pl is not None, ("no pick plan", rr_, lat)
             npl += 1
     # 4) transfer plan at the nominal wall distance and +-wall_dist_tol, never below the wall height
-    wall_h = 0.10
+    arena = yaml.safe_load(open(os.path.join(here, "..", "config", "arena.yaml")))
+    wall_h = arena["arena"]["wall_height"]
     for dd in (dk["wall_dist"] - dk["wall_dist_tol"], dk["wall_dist"], dk["wall_dist"] + dk["wall_dist_tol"]):
         tp = arm.transfer_plan(dd)
         assert tp is not None, ("no transfer plan", dd)
-        lowest_cross = min(arm.fk(q)[2] + base_above_ground for q in tp["cross"])
-        assert lowest_cross - cs / 2 > wall_h + 0.02, ("cube would touch the wall", lowest_cross)
+        wall_near_face = dd - arena["arena"]["wall_thickness"] / 2
+        crossing_bottoms = []
+        for q in tp["cross"]:
+            x, _, z, _ = arm.fk(q)
+            if arm.mx + x >= wall_near_face:
+                crossing_bottoms.append(z + base_above_ground - cs / 2)
+        assert crossing_bottoms, "transfer path never reaches the wall"
+        assert min(crossing_bottoms) > wall_h + 0.02, (
+            "gripper/cube would touch the wall", min(crossing_bottoms)
+        )
     print("arm_kinematics ok: %d round trips; floor reach r in %s m, over-wall reach at %.2f m: %s"
           % (n, arm.reach_range(cube_z), p["wall_clear_z"], arm.reach_range(p["wall_clear_z"] - base_above_ground)))
 
