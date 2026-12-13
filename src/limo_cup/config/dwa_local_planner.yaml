@@ -1,7 +1,7 @@
 max_vel_x: 0.32
-# Allow a short, slow reverse sample so DWA can leave a tight spot if cube obstacles
-# block every forward/rotational trajectory. Forward motion remains the preferred path.
-min_vel_x: -0.10
+# Do not sample reverse trajectories: near a changing global plan, those samples can
+# make DWA alternate between forward and backward motion without making progress.
+min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
 max_vel_trans: 0.32
@@ -27,7 +27,8 @@ oscillation_reset_dist: 0.12
 oscillation_reset_angle: 0.25
 path_distance_bias: 28.0
 goal_distance_bias: 18.0
-occdist_scale: 0.45
+# Give DWA a stronger preference for trajectories with more room around obstacles.
+occdist_scale: 0.65
 forward_point_distance: 0.22
 stop_time_buffer: 0.15
 scaling_speed: 0.30

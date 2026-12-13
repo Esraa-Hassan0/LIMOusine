@@ -125,12 +125,14 @@ def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.1
     return max(vals), sum(vals) / len(vals)
 
 
-def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None):
-    """Choose a short recovery (vx, wz) that maximizes clearance from lethal costmap cells.
+def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None,
+                      clearance_thresh=90):
+    """Choose a short recovery (vx, wz) that increases clearance from obstacle cost bands.
 
     veto(vx, wz) -> True rejects a candidate (e.g. it would hit a cube, which the costmap does
     not contain). When a veto is given and EVERY candidate is rejected, returns None."""
-    init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6, thresh=100)
+    init_clear = nearest_blocked(cost, resolution, origin_xy, x, y, search=0.6,
+                                 thresh=clearance_thresh)
     init_clear = 0.6 if init_clear is None else init_clear
     cands = (
         (0.12, 0.0),
@@ -159,7 +161,8 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None
             if step < 4:
                 mid_max = max(mid_max, sm)
         end_max, end_mean = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
-        end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6, thresh=100)
+        end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6,
+                                    thresh=clearance_thresh)
         end_clear = 0.6 if end_clear is None else end_clear
         score = (
             16.0 * (end_clear - init_clear)

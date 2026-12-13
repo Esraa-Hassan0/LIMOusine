@@ -3,7 +3,7 @@ project(limo_cup)
 
 find_package(catkin REQUIRED COMPONENTS
   rospy std_msgs std_srvs geometry_msgs sensor_msgs nav_msgs
-  move_base_msgs actionlib tf2_ros tf2_geometry_msgs cv_bridge
+  move_base_msgs rosgraph_msgs actionlib tf2_ros tf2_geometry_msgs cv_bridge
 )
 
 catkin_package()

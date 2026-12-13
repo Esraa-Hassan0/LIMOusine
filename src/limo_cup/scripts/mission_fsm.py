@@ -11,6 +11,7 @@ import json
 import math
 import os
 import sys
+import threading
 
 import actionlib
 import rospy
@@ -19,6 +20,7 @@ import yaml
 from geometry_msgs.msg import PoseStamped, Quaternion, Twist, Vector3
 from nav_msgs.srv import GetPlan
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
+from rosgraph_msgs.msg import Log
 from std_msgs.msg import String
 from std_srvs.srv import Empty, Trigger
 from tf.transformations import euler_from_quaternion, quaternion_from_euler
@@ -68,6 +70,7 @@ except ImportError:
 
 class Mission:
     STALL_WINDOW = 8.0   # tolerate normal turns and short DWA pauses before diagnosing a stall
+    DWA_FAILURE_RECOVERY_DELAY = 2.0
     MAX_UNSTICK = 2      # in-place replan attempts around a predicted cube conflict
 
     def __init__(self):
@@ -130,6 +133,11 @@ class Mission:
         self.cooldown = {}
         self.nav_fail_count = {}
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
+        self._move_base_log_name = rospy.resolve_name("move_base")
+        self._dwa_log_lock = threading.Lock()
+        self._dwa_failure_since = None
+        self._dwa_failure_last = None
+        rospy.Subscriber("/rosout", Log, self._rosout_cb, queue_size=100)
         self.plan_srv = rospy.ServiceProxy("move_base/make_plan", GetPlan)
         self.clear_srv = rospy.ServiceProxy("move_base/clear_costmaps", Empty)
         # What the planner commanded during the current goal (for failure diagnostics).
@@ -195,6 +203,36 @@ class Mission:
         w = self.win_stats
         w["max_lin"] = max(w["max_lin"], abs(msg.linear.x))
         w["max_ang"] = max(w["max_ang"], abs(msg.angular.z))
+
+    def _rosout_cb(self, msg):
+        log_name = msg.name.replace(".", "/").strip("/")
+        target_name = self._move_base_log_name.strip("/")
+        is_move_base = (log_name == target_name or log_name.endswith("/" + target_name)
+                        or log_name.endswith("/move_base"))
+        if not is_move_base or "DWA planner failed to produce path" not in msg.msg:
+            return
+        now = rospy.Time.now()
+        with self._dwa_log_lock:
+            if (self._dwa_failure_last is None
+                    or (now - self._dwa_failure_last).to_sec() > 0.5):
+                self._dwa_failure_since = now
+            self._dwa_failure_last = now
+
+    def _dwa_failure_duration(self, now):
+        with self._dwa_log_lock:
+            since, last = self._dwa_failure_since, self._dwa_failure_last
+            if last is not None and (now - last).to_sec() > 0.5:
+                self._dwa_failure_since = None
+                self._dwa_failure_last = None
+                return 0.0
+        if since is None or last is None:
+            return 0.0
+        return max(0.0, (now - since).to_sec())
+
+    def _reset_dwa_failure_window(self):
+        with self._dwa_log_lock:
+            self._dwa_failure_since = None
+            self._dwa_failure_last = None
 
     def current_obstacles(self):
         """Obstacle circles for the cube-risk term, from the LIVE SLAM map (rebuilt whenever
@@ -425,8 +463,20 @@ class Mission:
                     snapped[1],
                 )
                 x, y = snapped
+        dwa_recovered = (
+            self._dwa_failure_duration(rospy.Time.now())
+            >= self.DWA_FAILURE_RECOVERY_DELAY
+        )
+        if dwa_recovered:
+            rospy.logwarn(
+                "DWA has failed to produce a path for %.1f s; "
+                "moving toward more clearance before retrying",
+                self.DWA_FAILURE_RECOVERY_DELAY,
+            )
+            self._escape_nudge()
+            self._reset_dwa_failure_window()
         if face_first:
-            self.face(x, y)
+            self.face(x, y, clearance_nudge=not dwa_recovered)
         goal = MoveBaseGoal()
         goal.target_pose.header.frame_id = self.map_frame
         goal.target_pose.header.stamp = rospy.Time.now()
@@ -470,6 +520,25 @@ class Mission:
             if (rospy.Time.now() - t0).to_sec() > timeout:
                 reason = "timeout after %.0f s" % timeout
                 break
+            if (not dwa_recovered
+                    and self._dwa_failure_duration(rospy.Time.now())
+                    >= self.DWA_FAILURE_RECOVERY_DELAY):
+                rospy.logwarn(
+                    "DWA has failed to produce a path for %.1f s; "
+                    "cancelling the goal and moving toward more clearance",
+                    self.DWA_FAILURE_RECOVERY_DELAY,
+                )
+                self.mb.cancel_goal()
+                self.mb.wait_for_result(rospy.Duration(0.3))
+                self._escape_nudge()
+                self.face(x, y, clearance_nudge=False)
+                goal.target_pose.header.stamp = rospy.Time.now()
+                self.mb.send_goal(goal)
+                self._reset_dwa_failure_window()
+                dwa_recovered = True
+                last_pose, last_check_t = self._pose3(), rospy.Time.now()
+                self.win_stats = {"max_lin": 0.0, "max_ang": 0.0}
+                continue
             # Cube guard: DWA cannot see 3 cm cubes (they are not in the local costmap on purpose),
             # so check what it is about to do against the cube list ourselves.
             hit = self._cube_hit_ahead()
@@ -806,6 +875,20 @@ class Mission:
             euler_from_quaternion([q.x, q.y, q.z, q.w])[2],
         )
 
+    def _near_costmap_obstacle(self, threshold=90, search=0.35):
+        """Distance to the nearest high-cost inflation cell around the robot."""
+        m = self.lcost
+        if m is None:
+            return None
+        try:
+            x, y, _ = self._pose_in(m.header.frame_id)
+            cost = np.array(m.data, dtype=np.int16).reshape(m.info.height, m.info.width)
+            origin = (m.info.origin.position.x, m.info.origin.position.y)
+            return nearest_blocked(cost, m.info.resolution, origin, x, y,
+                                   search=search, thresh=threshold)
+        except Exception:
+            return None
+
     def rotation_clear(self, radius=0.22):
         """(ok, nearest) - ok is True if no LETHAL cell (value >= 100) lies within `radius` of
         the robot centre (footprint corners sweep 0.194 m; 0.22 adds half a cell of margin)."""
@@ -822,7 +905,8 @@ class Mission:
         ok = clear_circle(cost, m.info.resolution, origin, px, py, radius, thresh=100)
         return ok, nearest
 
-    def face(self, gx, gy, trigger=0.70, tol=0.22, max_s=10.0):
+    def face(self, gx, gy, trigger=0.70, tol=0.22, max_s=10.0,
+             clearance_nudge=True):
         """Turn in place toward (gx, gy) before handing the goal to DWA.
 
         A goal almost straight BEHIND the robot makes DWA dither (equal cost to turn either
@@ -855,6 +939,22 @@ class Mission:
             if abs(err) < trigger:
                 return
         ok, nearest = self.rotation_clear()
+        nudged = False
+        near_obstacle = self._near_costmap_obstacle()
+        if clearance_nudge and near_obstacle is not None and near_obstacle < 0.30:
+            # Keep a useful margin from the obstacle inflation band before beginning a
+            # goal turn. The nudge checks every short motion against the footprint,
+            # cubes and wall, and picks the direction that gains the most clearance.
+            rospy.logwarn(
+                "near obstacle cost band (%.3f m); moving toward more clearance",
+                near_obstacle,
+            )
+            self._escape_nudge()
+            nudged = True
+            pose = self._pose3()
+            if pose is not None:
+                err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
+                ok, nearest = self.rotation_clear()
         if not ok:
             # One stale/noisy lethal cell is enough to block the spin; clear the non-static
             # layers once and re-check before handing a 90+ deg turn to DWA.
@@ -864,6 +964,22 @@ class Mission:
                 pass
             rospy.sleep(0.2)
             ok, nearest = self.rotation_clear()
+        if clearance_nudge and not ok and abs(err) > 1.2 and not nudged:
+            # A goal well behind us can leave DWA with no valid command when the footprint
+            # cannot turn in place. DWA reverse samples are disabled to avoid oscillation
+            # during normal tracking, so first make one short, costmap- and cube-checked
+            # clearance move, then give the turn another chance from the new pose.
+            rospy.logwarn(
+                "goal is %.0f deg off our heading (nearest blocked cell %s); "
+                "trying a checked escape nudge before DWA",
+                math.degrees(err),
+                "unknown" if nearest is None else "%.3f m" % nearest,
+            )
+            self._escape_nudge()
+            pose = self._pose3()
+            if pose is not None:
+                err = wrap_angle(math.atan2(gy - pose[1], gx - pose[0]) - pose[2])
+                ok, nearest = self.rotation_clear()
         if not ok:
             rospy.logwarn(
                 "goal is %.0f deg off our heading but there is no room to spin in "
