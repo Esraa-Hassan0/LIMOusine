@@ -27,7 +27,12 @@ from tf.transformations import euler_from_quaternion, quaternion_from_euler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import robot_cfg  # noqa: E402
-from cube_selector import select_cube, wall_transfer_pose, on_own_side  # noqa: E402
+from cube_selector import (
+    cube_clear_of_walls,
+    select_cube,
+    wall_transfer_pose,
+    on_own_side,
+)  # noqa: E402
 from frontier import pick_frontier, snap_to_clear_cell  # noqa: E402
 from map_obstacles import obstacle_circles  # noqa: E402
 from nav_utils import (
@@ -1209,6 +1214,9 @@ class Mission:
                     self.failures,
                     self.wall_y,
                     self.cfg["max_grasp_retries"] + 1,
+                    arena=self.cfg["arena"],
+                    cube_size=self.cfg["cube_size"],
+                    min_wall_clearance=self.cfg["cube_wall_clearance"],
                 )
                 new_target = cube["id"] if cube else None
                 target_changed = new_target != self.target_id
@@ -1241,6 +1249,12 @@ class Mission:
                     c for c in self.cubes
                     if on_own_side(c, self.own_side, self.wall_y)
                     and c["id"] not in self.transferred
+                    and cube_clear_of_walls(
+                        c,
+                        self.cfg["arena"],
+                        self.cfg["cube_size"],
+                        self.cfg["cube_wall_clearance"],
+                    )
                 ]
                 if not self.explore_once():
                     if uncollected:

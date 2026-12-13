@@ -17,6 +17,18 @@ def on_own_side(cube, own_side, wall_y=0.0):
     return (cube["y"] - wall_y) * own_side > 0
 
 
+def cube_clear_of_walls(cube, arena, cube_size, min_clearance):
+    """Whether a cube is far enough inside the arena to be picked without hitting a wall."""
+    wall_half_thickness = arena["wall_thickness"] / 2
+    cube_half_size = cube_size / 2
+    required_center_clearance = wall_half_thickness + cube_half_size + min_clearance
+    x_clearance = arena["half_width_x"] - abs(cube["x"])
+    y_offset = cube["y"] - arena["wall_y"]
+    center_wall_clearance = abs(y_offset)
+    outer_y_clearance = arena["depth_per_side"] - abs(y_offset)
+    return min(x_clearance, center_wall_clearance, outer_y_clearance) >= required_center_clearance
+
+
 def dist_to_nearest_obstacle(cube, obstacles):
     """obstacles: list of (x, y, radius) circles approximating each obstacle."""
     if not obstacles:
@@ -38,11 +50,14 @@ def cube_score(cube, robot_xy, obstacles, failures, risk_dist=0.35, fail_penalty
 
 
 def select_cube(cubes, robot_xy, own_side, obstacles=(), failures=None,
-                wall_y=0.0, max_failures=3):
+                wall_y=0.0, max_failures=3, arena=None, cube_size=0.03,
+                min_wall_clearance=0.15):
     """Return the best cube dict, or None if nothing worth collecting."""
     failures = failures or {}
     candidates = [c for c in cubes
                   if on_own_side(c, own_side, wall_y)
+                  and (arena is None or cube_clear_of_walls(
+                      c, arena, cube_size, min_wall_clearance))
                   and failures.get(c["id"], 0) < max_failures]
     if not candidates:
         return None

@@ -10,6 +10,7 @@ arena:
 own_side: -1            # -1 => y<0 is ours, +1 => y>0 is ours
 
 cube_size: 0.03         # 3 cm x 3 cm x 3 cm light cardboard cubes
+cube_wall_clearance: 0.15  # Ignore cubes this close to any wall when selecting pickup targets.
 cube_points: {red: 5, blue: 3, green: 2, yellow: 1}
 
 # name, x, y, color (2 of each color on own side + 2 of each on opponent side = 8 per side)
