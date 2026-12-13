@@ -28,8 +28,10 @@ from tf.transformations import euler_from_quaternion, quaternion_from_euler
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import robot_cfg  # noqa: E402
 from cube_selector import (
+    cube_approach_candidates,
     cube_clear_of_walls,
     select_cube,
+    update_transferred,
     wall_transfer_pose,
     on_own_side,
 )  # noqa: E402
@@ -112,6 +114,8 @@ class Mission:
         self.zone_pub = rospy.Publisher("limo_cup/avoid_zones", String, queue_size=1, latch=True)
         self.failures = {}
         self.transferred = set()
+        self.transferred_absent_since = {}
+        self.transferred_lock = threading.Lock()
         self.score_log = []
         self.stuck_pos = None
         self.nav_fails_here = 0
@@ -167,9 +171,17 @@ class Mission:
         rospy.Timer(rospy.Duration(0.1), self._trail_cb)
 
     # -- helpers ---------------------------------------------------------
+    def _transferred_snapshot(self):
+        with self.transferred_lock:
+            return set(self.transferred)
+
     def _cubes_cb(self, msg):
         cubes = json.loads(msg.data)
         own = [c for c in cubes if (c["y"] - self.wall_y) * self.own_side > 0]
+        now = rospy.Time.now().to_sec()
+        own_ids = {c["id"] for c in own}
+        with self.transferred_lock:
+            update_transferred(self.transferred, self.transferred_absent_since, own_ids, now)
         # One physical cube is often detected twice (two tracks ~0.15 m apart); the duplicate was
         # being treated as an obstacle next to the target and even chosen as the target.
         self.cubes = dedupe_cubes(own, prefer=self.target_id)
@@ -177,8 +189,38 @@ class Mission:
 
     def _publish_clean(self):
         """Cubes for the costmap layer: deduplicated, own side, minus the ones already transferred."""
-        clean = [c for c in self.cubes if c["id"] not in self.transferred]
+        transferred = self._transferred_snapshot()
+        clean = [c for c in self.cubes if c["id"] not in transferred]
         self.clean_pub.publish(String(data=json.dumps(clean)))
+
+    def _select_candidate(self, robot_xy, log_cooldown=False):
+        transferred = self._transferred_snapshot()
+        avail = [c for c in self.cubes if c["id"] not in transferred]
+        now = rospy.Time.now().to_sec()
+        ready = [c for c in avail if now >= self.cooldown.get(c["id"], 0.0)]
+        if log_cooldown and len(ready) < len(avail):
+            rospy.loginfo(
+                "skipping for now (cooling down after failed approach): %s",
+                ", ".join(c["id"] for c in avail if c not in ready),
+            )
+        return select_cube(
+            ready,
+            robot_xy,
+            self.own_side,
+            self.current_obstacles(),
+            self.failures,
+            self.wall_y,
+            self.cfg["max_grasp_retries"] + 1,
+            arena=self.cfg["arena"],
+            cube_size=self.cfg["cube_size"],
+            min_wall_clearance=self.cfg["cube_wall_clearance"],
+        )
+
+    def _has_selectable_cube(self):
+        xy = self._safe_xy()
+        if xy is None:
+            return False
+        return self._select_candidate(xy, log_cooldown=False) is not None
 
     def _pose_quick(self):
         try:
@@ -330,7 +372,7 @@ class Mission:
             goal[1],
             yaw,
             timeout=40.0,
-            stop_when=lambda: bool(self.cubes),
+            stop_when=self._has_selectable_cube,
             reach_dist=0.3,
         )
         if (
@@ -367,7 +409,7 @@ class Mission:
                 spot[1],
                 yaw,
                 timeout=40.0,
-                stop_when=lambda: bool(self.cubes),
+                stop_when=self._has_selectable_cube,
                 reach_dist=0.35,
             )
             return True
@@ -428,7 +470,8 @@ class Mission:
         except Exception:
             pass
 
-    def _cube_in_pick_range(self, cube_id, dmin=0.22, dmax=0.42, max_bearing=0.5):
+    def _cube_in_pick_range(self, cube_id, dmin=0.22, dmax=0.42, max_bearing=0.5,
+                            target_yaw=None, max_yaw_err=0.60):
         c = next((q for q in self.cubes if q["id"] == cube_id), None)
         cur = self._pose3()
         if not c or not cur:
@@ -436,7 +479,11 @@ class Mission:
         dx, dy = c["x"] - cur[0], c["y"] - cur[1]
         d = math.hypot(dx, dy)
         bearing = abs(wrap_angle(math.atan2(dy, dx) - cur[2]))
-        return dmin <= d <= dmax and bearing <= max_bearing
+        if not (dmin <= d <= dmax and bearing <= max_bearing):
+            return False
+        if target_yaw is not None and abs(wrap_angle(cur[2] - target_yaw)) > max_yaw_err:
+            return False
+        return True
 
     def cube_visible(self, cube_id):
         return any(c["id"] == cube_id for c in self.cubes)
@@ -629,8 +676,9 @@ class Mission:
         if pose is None:
             return None
         v, w = self.last_cmd
+        transferred = self._transferred_snapshot()
         pts = [(c["x"], c["y"]) for c in self.cubes
-               if c["id"] != self.target_id and c["id"] not in self.transferred]
+               if c["id"] != self.target_id and c["id"] not in transferred]
         # Keep the projection short because move_base may change this velocity
         # sample on its next controller cycle.
         i = motion_hits(pose, v, w, pts, horizon=0.4, dt=0.1, margin=0.03)
@@ -668,7 +716,8 @@ class Mission:
         pose = self._pose3()
         if pose is None:
             return False
-        pts = [(c["x"], c["y"]) for c in self.cubes if c["id"] not in self.transferred]
+        transferred = self._transferred_snapshot()
+        pts = [(c["x"], c["y"]) for c in self.cubes if c["id"] not in transferred]
         if motion_hits(pose, v, w, pts, horizon, dt, margin=0.05) is not None:
             return False
         g0 = wall_gap(pose, self.wall_y, self.own_side)
@@ -691,8 +740,9 @@ class Mission:
     def _clear_enough(self, pose):
         """Room to turn: no lethal cell within 0.28 m, no cube within 0.12 m of the chassis, off the wall."""
         ok, _ = self.rotation_clear(radius=0.28)
+        transferred = self._transferred_snapshot()
         pts = [(c["x"], c["y"]) for c in self.cubes
-               if c["id"] != self.target_id and c["id"] not in self.transferred]
+               if c["id"] != self.target_id and c["id"] not in transferred]
         cubes_ok = all(rect_gap(pose, x, y) >= 0.12 for x, y in pts)
         wd = self._wall_dist_now()
         return ok and cubes_ok and (wd is None or wd >= 0.40)
@@ -1157,11 +1207,12 @@ class Mission:
 
     def _cube_clearance(self, x, y, ignore=()):
         """Distance (m) from (x, y) to the nearest cube we must not drive over."""
+        transferred = self._transferred_snapshot()
         return min(
             (
                 math.hypot(x - c["x"], y - c["y"])
                 for c in self.cubes
-                if c["id"] not in ignore and c["id"] not in self.transferred
+                if c["id"] not in ignore and c["id"] not in transferred
             ),
             default=9.0,
         )
@@ -1199,25 +1250,7 @@ class Mission:
             if self.explored_at is None:  # stay quiet while idling
                 rospy.loginfo("state: %s", state)
             if state == "SELECT":
-                avail = [c for c in self.cubes if c["id"] not in self.transferred]
-                _now = rospy.Time.now().to_sec()
-                _ready = [c for c in avail if _now >= self.cooldown.get(c["id"], 0.0)]
-                if len(_ready) < len(avail):
-                    rospy.loginfo("skipping for now (cooling down after failed approach): %s",
-                                  ", ".join(c["id"] for c in avail if c not in _ready))
-                avail = _ready
-                cube = select_cube(
-                    avail,
-                    self.robot_xy(),
-                    self.own_side,
-                    self.current_obstacles(),
-                    self.failures,
-                    self.wall_y,
-                    self.cfg["max_grasp_retries"] + 1,
-                    arena=self.cfg["arena"],
-                    cube_size=self.cfg["cube_size"],
-                    min_wall_clearance=self.cfg["cube_wall_clearance"],
-                )
+                cube = self._select_candidate(self.robot_xy(), log_cooldown=True)
                 new_target = cube["id"] if cube else None
                 target_changed = new_target != self.target_id
                 self.target_pub.publish(String(data=new_target or ""))
@@ -1245,10 +1278,11 @@ class Mission:
                     state = "GOTO_CUBE"
 
             elif state == "EXPLORE":
+                transferred = self._transferred_snapshot()
                 uncollected = [
                     c for c in self.cubes
                     if on_own_side(c, self.own_side, self.wall_y)
-                    and c["id"] not in self.transferred
+                    and c["id"] not in transferred
                     and cube_clear_of_walls(
                         c,
                         self.cfg["arena"],
@@ -1265,6 +1299,7 @@ class Mission:
                             ", ".join(c["id"] for c in uncollected),
                         )
                         self.failures.clear()
+                        self.cooldown.clear()
                         try:
                             self.clear_srv()
                         except rospy.ServiceException:
@@ -1275,7 +1310,7 @@ class Mission:
                         rospy.sleep(0.5)
                         state = "SELECT"
                         continue
-                    if (self.explore_reached == 0 and not self.transferred
+                    if (self.explore_reached == 0 and not self.score_log
                             and self.explore_retries < 2):
                         # Every goal failed: that is a navigation problem, not a finished
                         # exploration. Clear stale costmap data and the blacklist, retry.
@@ -1293,7 +1328,7 @@ class Mission:
                         self.frontier_blacklist = []
                         state = "SELECT"
                         continue
-                    if self.explore_reached == 0 and not self.transferred:
+                    if self.explore_reached == 0 and not self.score_log:
                         # Never quit: keep trying from a clean state every 10 s.
                         rospy.logerr(
                             "NAVIGATION FAILURE: 0 goals reached, so exploration did NOT "
@@ -1326,25 +1361,16 @@ class Mission:
                 state = "SELECT"
 
             elif state == "GOTO_CUBE":
-                # Evaluate 8 approach angles around the cube and pick the cleanest spot.
                 rx, ry = self.robot_xy()
-                base_yaw = math.atan2(cube["y"] - ry, cube["x"] - rx)
-                off = self.cfg["cube_standoff"]
-                a_cfg = self.cfg["arena"]
-                hx = a_cfg["half_width_x"] - 0.25
-                y_lo = self.wall_y - a_cfg["depth_per_side"] + 0.25 if self.own_side < 0 else self.wall_y + 0.22
-                y_hi = self.wall_y - 0.22 if self.own_side < 0 else self.wall_y + a_cfg["depth_per_side"] - 0.25
-                degs = [0, 45, -45, 90, -90, 135, -135, 180]
                 fail_n = self.failures.get(cube["id"], 0)
-                if fail_n:
-                    shift = fail_n % len(degs)
-                    degs = degs[shift:] + degs[:shift]
-                cands = []
-                for deg in degs:
-                    th = base_yaw + math.radians(deg)
-                    cx = max(-hx, min(hx, cube["x"] - off * math.cos(th)))
-                    cy = max(y_lo, min(y_hi, cube["y"] - off * math.sin(th)))
-                    cands.append((cx, cy))
+                cands, wall_face_yaw = cube_approach_candidates(
+                    cube,
+                    (rx, ry),
+                    self.cfg["arena"],
+                    self.own_side,
+                    standoff=self.cfg["cube_standoff"],
+                    fail_n=fail_n,
+                )
                 spot = self._pick_clear_pose(
                     cands, rx, ry,
                     check_fn=lambda _cx, _cy, s: (
@@ -1352,6 +1378,11 @@ class Mission:
                         # Never park the chassis on top of another cube: its inflated cells
                         # would end up inside our footprint and DWA would freeze there.
                         and self._cube_clearance(s[0], s[1], (cube["id"],)) >= 0.28
+                        and (
+                            wall_face_yaw is None
+                            or abs(wrap_angle(math.atan2(cube["y"] - s[1], cube["x"] - s[0]) - wall_face_yaw))
+                            <= math.radians(50)
+                        )
                     ),
                 )
                 if spot is None:
@@ -1388,7 +1419,9 @@ class Mission:
                     watch_cube=cube["id"],
                     reach_dist=0.12,
                     reach_yaw_tol=0.45,
-                    ready_when=lambda cid=cube["id"]: self._cube_in_pick_range(cid),
+                    ready_when=lambda cid=cube["id"], ty=wall_face_yaw: self._cube_in_pick_range(
+                        cid, target_yaw=ty
+                    ),
                 )
                 if ok:
                     self.nav_fails_here = 0
@@ -1413,24 +1446,33 @@ class Mission:
                     self.cfg["wall_standoff"],
                 )
                 rx, ry = self.robot_xy()
-                hx = self.cfg["arena"]["half_width_x"] - 0.55
+                hx = self.cfg["arena"]["half_width_x"] - 0.35
                 # Pick a clear, reachable spot along the wall; rotate candidates on retries.
                 xs = [max(-hx, min(hx, x)), 0.0, max(-hx, min(hx, x - 0.4)),
-                      max(-hx, min(hx, x + 0.4)), -0.55, 0.55, -0.85, 0.85]
+                      max(-hx, min(hx, x + 0.4)), -0.25, 0.25, -0.55, 0.55, -0.85, 0.85, -1.10, 1.10]
                 if wall_fails:
                     shift = wall_fails % len(xs)
                     xs = xs[shift:] + xs[:shift]
-                spot = self._pick_clear_pose(
-                    [(cx, y) for cx in xs], rx, ry,
-                    check_fn=lambda _cx, _cy, s: (
-                        abs(s[1] - self.wall_y) >= self.cfg["wall_standoff"] - 0.05
-                        and all(
-                            math.hypot(s[0] - c["x"], s[1] - c["y"]) >= 0.25
-                            for c in self.cubes
-                            if c["id"] != cube["id"] and c["id"] not in self.transferred
-                        )
-                    ),
-                )
+                transferred = self._transferred_snapshot()
+                other_cubes = [
+                    c for c in self.cubes
+                    if c["id"] != cube["id"] and c["id"] not in transferred
+                ]
+                spot = None
+                for clear_corridor in (True, False):
+                    spot = self._pick_clear_pose(
+                        [(cx, y) for cx in xs], rx, ry,
+                        check_fn=lambda _cx, _cy, s, cc=clear_corridor: (
+                            abs(s[1] - self.wall_y) >= self.cfg["wall_standoff"] - 0.05
+                            and all(
+                                math.hypot(s[0] - c["x"], s[1] - c["y"]) >= 0.25
+                                and (not cc or not (abs(c["y"] - self.wall_y) < 0.30 and abs(s[0] - c["x"]) < 0.18))
+                                for c in other_cubes
+                            )
+                        ),
+                    )
+                    if spot is not None:
+                        break
                 gx, gy = spot if spot is not None else (x, y)
                 # Never start (or retry) a wall approach from inside the wall band: spinning there
                 # scrapes the real wall and the planner's start cell is already inflated.
@@ -1457,7 +1499,9 @@ class Mission:
                 if ok:
                     cube_is_held = False
                     self.score_log.append(cube["id"])
-                    self.transferred.add(cube["id"])
+                    with self.transferred_lock:
+                        self.transferred.add(cube["id"])
+                        self.transferred_absent_since.pop(cube["id"], None)
                     self._publish_clean()
                     self.failures.pop(cube["id"], None)
                     self.nav_fail_count.pop(cube["id"], None)
