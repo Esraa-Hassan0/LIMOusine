@@ -77,11 +77,11 @@
     <rosparam file="$(find limo_cup)/config/dwa_local_planner.yaml" command="load" ns="DWAPlannerROS"/>
     <param name="base_local_planner" value="dwa_local_planner/DWAPlannerROS"/>
     <param name="controller_frequency" value="10.0"/>
-    <!-- Keep the global path steady; the local costmap and DWA controller still update at 10 Hz. -->
-    <param name="planner_frequency" value="1.0"/>
+    <!-- Re-plan promptly when newly detected cubes enter the global costmap. -->
+    <param name="planner_frequency" value="2.0"/>
     <param name="planner_patience" value="3.0"/>
-    <!-- Give up on a stuck goal promptly; mission_fsm refreshes costmaps on a long stall. -->
-    <param name="controller_patience" value="5.0"/>
+    <!-- Give mission_fsm (STALL_WINDOW 4.5 s, DWA delay 2.0 s) time to recover before aborting. -->
+    <param name="controller_patience" value="7.0"/>
     <param name="oscillation_timeout" value="12.0"/>
     <param name="oscillation_distance" value="0.12"/>
     <param name="recovery_behavior_enabled" value="false"/>

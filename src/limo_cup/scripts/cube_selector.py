@@ -51,7 +51,7 @@ def cube_score(cube, robot_xy, obstacles, failures, risk_dist=0.35, fail_penalty
 
 def select_cube(cubes, robot_xy, own_side, obstacles=(), failures=None,
                 wall_y=0.0, max_failures=3, arena=None, cube_size=0.03,
-                min_wall_clearance=0.01):
+                min_wall_clearance=0.01, prefer_id=None, prefer_bonus=0.08):
     """Return the best cube dict, or None if nothing worth collecting."""
     failures = failures or {}
     candidates = [c for c in cubes
@@ -61,7 +61,13 @@ def select_cube(cubes, robot_xy, own_side, obstacles=(), failures=None,
                   and failures.get(c["id"], 0) < max_failures]
     if not candidates:
         return None
-    return max(candidates, key=lambda c: cube_score(c, robot_xy, obstacles, failures))
+    def _rank(c):
+        score = cube_score(c, robot_xy, obstacles, failures)
+        if prefer_id is not None and c["id"] == prefer_id and failures.get(prefer_id, 0) == 0:
+            score += prefer_bonus
+        return score
+
+    return max(candidates, key=_rank)
 
 
 def cube_approach_candidates(cube, robot_xy, arena, own_side, standoff=0.30,

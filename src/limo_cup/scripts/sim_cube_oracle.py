@@ -52,7 +52,7 @@ def main():
     names = {c["name"]: c["color"] for c in cfg["cubes"]}
     own_side = robot_cfg.own_side(cfg)
     wall_y = cfg["arena"]["wall_y"]
-    max_range = rospy.get_param("~range", 3.0)
+    max_range = rospy.get_param("~range", 4.5)
     robot = rospy.get_param("~robot_model", robot_cfg.model_name())
     rospy.wait_for_service("/gazebo/get_model_state")
     get = rospy.ServiceProxy("/gazebo/get_model_state", GetModelState)
@@ -72,7 +72,7 @@ def main():
                     if color is None:
                         continue
                     s = get(name, "world")
-                    if s.success:
+                    if s.success and s.pose.position.z <= 0.08:
                         cubes.append({"id": name, "color": color,
                                       "x": s.pose.position.x, "y": s.pose.position.y})
                 vis = visible_cubes(cubes, (r.pose.position.x, r.pose.position.y), max_range,

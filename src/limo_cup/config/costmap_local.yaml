@@ -9,7 +9,8 @@ local_costmap:
   width: 4.0
   height: 4.0
   resolution: 0.05           # Meters per cell (matches gmapping delta; ~3x lighter than 0.03)
-  footprint_padding: 0.0
+  # Keep a 2 cm chassis cushion in DWA so 3 cm cubes + small SLAM/depth errors are never clipped.
+  footprint_padding: 0.02
   obstacle_layer:
     # DWA needs the same non-target cube marks as the global planner. The
     # cube layer keeps the selected target free for the pickup approach.

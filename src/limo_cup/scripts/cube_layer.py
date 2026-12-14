@@ -12,9 +12,8 @@ import json
 import math
 
 
-def cube_points(cubes, target_id, ring=0.004, z=0.05):
-    """Obstacle points (x, y, z): a small ring of 4 points around each non-target cube, so the
-    marked cell survives costmap resolution rounding."""
+def cube_points(cubes, target_id, ring=0.015, z=0.05):
+    """Obstacle points (x, y, z): ring at physical half-cube radius so every overlapped cell is marked."""
     pts = []
     for c in cubes:
         if c.get("id") == target_id:
@@ -58,7 +57,7 @@ def main():
     rospy.Subscriber("limo_cup/target_cube", String, lambda m: st.update(target=m.data or None),
                      queue_size=1)
     pub = rospy.Publisher("limo_cup/cube_obstacles", PointCloud2, queue_size=1)
-    rate = rospy.Rate(rospy.get_param("~rate", 4.0))
+    rate = rospy.Rate(rospy.get_param("~rate", 8.0))
     while not rospy.is_shutdown():
         pts = cube_points(st["cubes"], st["target"])
         if len(pts) // 4 != st["n"]:

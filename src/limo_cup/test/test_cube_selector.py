@@ -87,6 +87,37 @@ class CubeWallClearanceTest(unittest.TestCase):
         update_transferred(transferred, absent_since, set(), now=13.5)
         self.assertNotIn("cube_r1", transferred)
 
+    def test_select_cube_hysteresis_prefers_current_target(self):
+        a = {"id": "c_a", "color": "blue", "x": 1.0, "y": -0.4}
+        b = {"id": "c_b", "color": "blue", "x": 1.0, "y": -1.2}
+        robot_slightly_closer_to_b = (1.0, -0.82)
+        # Without preference, slightly closer b wins.
+        self.assertEqual(select_cube([a, b], robot_slightly_closer_to_b, -1, arena=ARENA), b)
+        # With hysteresis, prefer_id=c_a stays stable despite tiny score difference.
+        self.assertEqual(
+            select_cube([a, b], robot_slightly_closer_to_b, -1, arena=ARENA, prefer_id="c_a"),
+            a,
+        )
+        # Much closer same-color cube overrides prefer_id instead of driving past b to reach a.
+        self.assertEqual(
+            select_cube([a, b], (1.0, -1.05), -1, arena=ARENA, prefer_id="c_a"),
+            b,
+        )
+        # Higher-value close red cube still overrides blue prefer_id cleanly.
+        red_close = {"id": "c_red", "color": "red", "x": 1.0, "y": -0.8}
+        self.assertEqual(
+            select_cube([a, red_close], robot_slightly_closer_to_b, -1, arena=ARENA, prefer_id="c_a"),
+            red_close,
+        )
+        # Hysteresis turns off once prefer_id has a recorded grasp failure.
+        self.assertEqual(
+            select_cube(
+                [a, b], robot_slightly_closer_to_b, -1, arena=ARENA,
+                failures={"c_a": 1}, prefer_id="c_a",
+            ),
+            b,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
