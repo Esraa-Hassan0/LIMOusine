@@ -3,15 +3,13 @@ global_costmap:
   robot_base_frame: base_link
   # Fresher grid: mission_fsm snaps goals to these cells and re-reads them every cycle,
   # so a stale global costmap can hand out a goal that is already inside an obstacle band.
-  update_frequency: 3.0
+  update_frequency: 5.0
   publish_frequency: 2.0
   rolling_window: false
   # navfn plans for a POINT but DWA checks the 0.22 x 0.32 FOOTPRINT: a path 0.14 m from an
   # obstacle is 'free' for navfn and 'in collision' for DWA (the stall reports show lethal cells
   # at the front edge of the footprint). Padding the GLOBAL footprint makes the inscribed radius
-  # 0.22 m, so navfn treats everything closer than that as impassable and the planned paths stay
-  # where DWA can actually follow them (and never graze cubes, wheels are 0.11 m off-centre).
-  # If planning starts failing in tight spots, lower this (0.11 -> 0.06).
+  # 0.16 m while inflation_radius 0.30 keeps paths clear without marking tight start poses lethal.
   footprint_padding: 0.05
   inflation_layer:
     inflation_radius: 0.30

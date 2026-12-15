@@ -24,7 +24,7 @@ apt update && apt install -y ros-noetic-desktop-full ros-noetic-gmapping ros-noe
   ros-noetic-joint-state-publisher ros-noetic-robot-state-publisher ros-noetic-xacro \
   ros-noetic-ros-control ros-noetic-ros-controllers ros-noetic-gazebo-ros-control \
   python3-yaml python3-numpy
-# limo_description is NOT needed any more: the robot model is urdf/limo_cobot.xacro
+# note: limo_description provides the LIMO base/wheel meshes used by urdf/limo_cobot.xacro
 
 # build (the AgileX package limo_ros must be in the same src/ folder)
 cd ~/LIMOusine && catkin_make && source devel/setup.bash

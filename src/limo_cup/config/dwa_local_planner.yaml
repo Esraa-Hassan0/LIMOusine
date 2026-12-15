@@ -1,10 +1,10 @@
-max_vel_x: 0.32
+max_vel_x: 0.26
 # Do not sample reverse trajectories: near a changing global plan, those samples can
 # make DWA alternate between forward and backward motion without making progress.
 min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
-max_vel_trans: 0.32
+max_vel_trans: 0.26
 # Skid-steer in Gazebo and on floor has a deadband below ~0.35 rad/s when turning in place.
 # Keep nonzero samples above the Gazebo skid-steer deadband. At 10 Hz the angular acceleration
 # must allow DWA to reach min_vel_theta from rest within one controller period.
@@ -14,10 +14,13 @@ max_vel_theta: 1.0
 min_vel_theta: 0.35
 acc_lim_x: 1.2
 acc_lim_theta: 5.0
-xy_goal_tolerance: 0.14
-yaw_goal_tolerance: 0.40
+# Keep xy_goal_tolerance below mission_fsm reach_dist (0.13-0.35 m) while keeping latching enabled
+# so DWA stops translating at the goal instead of arcing through the unmarked target cube.
+# Wide yaw_goal_tolerance avoids "Rotation cmd in collision" on small final heading errors.
+xy_goal_tolerance: 0.12
+yaw_goal_tolerance: 0.55
 latch_xy_goal_tolerance: true
-# Shorter horizon reduces false "Rotation cmd in collision" near obstacles while keeping arcs smooth.
+# Keep enough rollout horizon (1.2 s) so DWA sees cube_layer obstacles early and arcs around them.
 sim_time: 1.2
 sim_granularity: 0.03
 angular_sim_granularity: 0.04
