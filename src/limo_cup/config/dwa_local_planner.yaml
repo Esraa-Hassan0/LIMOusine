@@ -1,18 +1,18 @@
-max_vel_x: 0.7
+max_vel_x: 0.25
 # No reversing: DWA preferred backing along the plan over turning around, and blindly
 # reversed the robot into a pocket between a pillar and the wall (seen with
 # scripts/costmap_probe.py). The robot must turn to face where it is going.
 min_vel_x: 0.0
 max_vel_y: 0.0
 min_vel_y: 0.0
-max_vel_trans: 0.7
+max_vel_trans: 0.25
 # Minimum speeds MUST be 0 here. DWA only samples speeds within acc_lim * sim_period of
 # the current speed (0.5 * 0.05 = 0.025 m/s, 1.5 * 0.05 = 0.075 rad/s from rest). With
 # minimums of 0.05 m/s / 0.2 rad/s no sample from standstill qualifies, so DWA discards
 # every trajectory ("failed to produce path"), and only odometry noise could ever
 # start the robot moving (backwards, at exactly the minimum).
 min_vel_trans: 0.0
-max_vel_theta: 5.0
+max_vel_theta: 1.0
 min_vel_theta: 0.0
 # DWA only commands speeds within acc_lim * (1/controller_frequency = 0.05 s) of the MEASURED
 # speed. 0.5 m/s^2 -> +0.025 m/s per cycle: the simulated drive ignores commands that small, the

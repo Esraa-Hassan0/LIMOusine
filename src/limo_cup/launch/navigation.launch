@@ -8,6 +8,9 @@
   <arg name="map_frame" default="map"/>
   <arg name="odom_frame" default="odom"/>
   <arg name="base_frame" default="base_link"/>
+  <arg name="map_x" default="0.0"/>
+  <arg name="map_y" default="0.0"/>
+  <arg name="map_yaw" default="0.0"/>
 
   <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="screen">
     <remap from="scan" to="$(arg scan_topic)"/>
@@ -32,15 +35,18 @@
        On the real robot set map_x/map_y/map_yaw (pose of the map origin in the arena). -->
   <node pkg="limo_cup" type="virtual_wall.py" name="virtual_wall" output="screen">
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
-    <param name="map_x" value="0.0"/>
-    <param name="map_y" value="0.0"/>
-    <param name="map_yaw" value="0.0"/> 
+    <param name="map_x" value="$(arg map_x)"/>
+    <param name="map_y" value="$(arg map_y)"/>
+    <param name="map_yaw" value="$(arg map_yaw)"/> 
   </node>
 
   <!-- Wheel odometry + IMU heading fusion -> /limo_cup/odom_fused. imu_topic empty = auto-discover. fuse_tf:=true also publishes it as TF; only do that if nothing else publishes odom->base_link. -->
   <arg name="fuse" default="true"/>
   <arg name="imu_topic" default=""/>
   <arg name="fuse_tf" default="false"/>
+  <arg name="init_x" default="0.0"/>
+  <arg name="init_y" default="0.0"/>
+  <arg name="init_yaw" default="0.0"/>
   <arg name="odom_topic" default="odom"/>
   <!-- SIMULATION ONLY: truth_model:=limo logs the true yaw next to the fused and wheel yaw -->
   <arg name="truth_model" default=""/>
@@ -48,6 +54,9 @@
     <param name="odom_topic" value="$(arg odom_topic)"/>
     <param name="imu_topic" value="$(arg imu_topic)"/>
     <param name="publish_tf" value="$(arg fuse_tf)"/>
+    <param name="init_x" value="$(arg init_x)"/>
+    <param name="init_y" value="$(arg init_y)"/>
+    <param name="init_yaw" value="$(arg init_yaw)"/>
     <param name="truth_model" value="$(arg truth_model)"/>
   </node>
 

@@ -7,9 +7,27 @@
                           selection / approach / wall transfer while the detector is unverified -->
 <launch>
   <arg name="cube_source" default="camera"/>
+  <arg name="rgb_topic" default="limo/color/image_raw"/>
+  <arg name="depth_topic" default="limo/depth/image_raw"/>
+  <arg name="info_topic" default="limo/color/camera_info"/>
+  <arg name="ground_plane" default="false"/>
+  <arg name="plane_z" default="0.02"/>
+  <arg name="fx" default="0.0"/>
+  <arg name="fy" default="0.0"/>
+  <arg name="cx" default="0.0"/>
+  <arg name="cy" default="0.0"/>
 
   <node pkg="limo_cup" type="cube_detector.py" name="cube_detector" output="screen"
         if="$(eval arg('cube_source') == 'camera')">
+    <param name="rgb_topic" value="$(arg rgb_topic)"/>
+    <param name="depth_topic" value="$(arg depth_topic)"/>
+    <param name="info_topic" value="$(arg info_topic)"/>
+    <param name="ground_plane" value="$(arg ground_plane)"/>
+    <param name="plane_z" value="$(arg plane_z)"/>
+    <param name="fx" value="$(arg fx)"/>
+    <param name="fy" value="$(arg fy)"/>
+    <param name="cx" value="$(arg cx)"/>
+    <param name="cy" value="$(arg cy)"/>
     <param name="config" value="$(find limo_cup)/config/arena.yaml"/>
   </node>
   <node pkg="limo_cup" type="sim_cube_oracle.py" name="sim_cube_oracle" output="screen"

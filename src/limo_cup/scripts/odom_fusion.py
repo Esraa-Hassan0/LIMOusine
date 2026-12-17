@@ -55,6 +55,13 @@ class YawFuser:
         return self.x, self.y, self.yaw
 
 
+def apply_init(x, y, yaw, init):
+    """Shift/rotate a pose that starts at (0,0,0) so that it starts at init=(x0,y0,yaw0)."""
+    ix, iy, iyaw = init
+    c, s = math.cos(iyaw), math.sin(iyaw)
+    return ix + c * x - s * y, iy + s * x + c * y, wrap_angle(yaw + iyaw)
+
+
 def _self_test():
     # 1) gyro bias is learned while still, then does not make the heading drift
     f = YawFuser()
@@ -103,6 +110,8 @@ def main():
     odom_topic = rospy.get_param("~odom_topic", "odom")
     imu_topic = rospy.get_param("~imu_topic", "")
     publish_tf = rospy.get_param("~publish_tf", False)
+    init = (rospy.get_param("~init_x", 0.0), rospy.get_param("~init_y", 0.0),
+            rospy.get_param("~init_yaw", 0.0))   # START pose in the arena (real robot)
     truth_model = rospy.get_param("~truth_model", "")   # SIMULATION ONLY: Gazebo model name, e.g. limo
     truth = None
     if truth_model:
@@ -142,6 +151,7 @@ def main():
         dt = 0.0 if state["t"] is None else t - state["t"]
         state["t"] = t
         x, y, yaw = fuser.update(dt, gz, m.twist.twist.linear.x, oyaw, m.twist.twist.angular.z)
+        x, y, yaw = apply_init(x, y, yaw, init)
         o = Odometry()
         o.header, o.child_frame_id = m.header, m.child_frame_id
         o.pose.pose.position.x, o.pose.pose.position.y = x, y

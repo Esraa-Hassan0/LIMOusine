@@ -47,6 +47,13 @@ class CubeDetector:
         self.tracks = {}   # id -> dict(color, x, y, last_seen)
         self.next_id = 0
         self.assoc_dist = rospy.get_param("~assoc_dist", 0.15)
+        # REAL ROBOT: locate cubes by intersecting the pixel ray with the floor (no depth needed)
+        self.ground = rospy.get_param("~ground_plane", False)
+        self.plane_z = rospy.get_param("~plane_z", 0.02)      # cube centre height above floor (m)
+        self.fx = rospy.get_param("~fx", 0.0)                 # >0 => use these instead of camera_info
+        self.fy = rospy.get_param("~fy", 0.0)
+        self.cx = rospy.get_param("~cx", 0.0)
+        self.cy = rospy.get_param("~cy", 0.0)
         self.forget_after = rospy.get_param("~forget_after", 30.0)
         self.map_frame = rospy.get_param("~map_frame", robot_cfg.map_frame())
         with open(rospy.get_param("~config")) as f:
@@ -69,15 +76,23 @@ class CubeDetector:
         self.depth = msg
 
     def _rgb_cb(self, msg):
-        if self.cam is None or self.depth is None:
+        have_intr = self.fx > 0 and self.fy > 0
+        if self.cam is None and not have_intr:
+            return
+        if self.depth is None and not self.ground:
             return
         bgr = self.bridge.imgmsg_to_cv2(msg, "bgr8")
-        depth = self.bridge.imgmsg_to_cv2(self.depth, "passthrough").astype(np.float32)
-        if self.depth.encoding == "16UC1":
-            depth /= 1000.0
+        depth = None
+        if not self.ground:
+            depth = self.bridge.imgmsg_to_cv2(self.depth, "passthrough").astype(np.float32)
+            if self.depth.encoding == "16UC1":
+                depth /= 1000.0
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-        fx, fy = self.cam.K[0], self.cam.K[4]
-        cx, cy = self.cam.K[2], self.cam.K[5]
+        if have_intr:
+            fx, fy, cx, cy = self.fx, self.fy, self.cx, self.cy
+        else:
+            fx, fy = self.cam.K[0], self.cam.K[4]
+            cx, cy = self.cam.K[2], self.cam.K[5]
         now = rospy.Time.now().to_sec()
 
         for color, ranges in HSV_RANGES.items():
@@ -91,6 +106,11 @@ class CubeDetector:
                     continue
                 m = cv2.moments(c)
                 u, v = int(m["m10"] / m["m00"]), int(m["m01"] / m["m00"])
+                if self.ground:
+                    pt = self._ground_point(msg.header, u, v, fx, fy, cx, cy)
+                    if pt is not None:
+                        self._update_track(color, pt[0], pt[1], now)
+                    continue
                 z = float(depth[v, u])
                 if not math.isfinite(z) or z <= 0.05:
                     continue
@@ -119,6 +139,30 @@ class CubeDetector:
             [{"id": k, "color": t["color"], "x": t["x"], "y": t["y"]}
              for k, t in self.tracks.items()
              if (t["y"] - self.wall_y) * self.own_side > 0])))
+
+    def _ground_point(self, header, u, v, fx, fy, cx, cy):
+        """Pixel (u,v) -> point on the plane z=plane_z of the map frame (camera frame must be optical: z forward)."""
+        from geometry_msgs.msg import PointStamped
+        d = np.array([(u - cx) / fx, (v - cy) / fy, 1.0])
+        pts = []
+        for k in (0.0, 1.0):
+            q = PointStamped()
+            q.header.frame_id = header.frame_id
+            q.header.stamp = rospy.Time(0)            # latest transform
+            q.point.x, q.point.y, q.point.z = (d * k).tolist()
+            try:
+                r = self.tf.transform(q, self.map_frame, rospy.Duration(0.2))
+            except Exception as e:
+                rospy.logwarn_throttle(5, "tf failed: %s", e)
+                return None
+            pts.append(np.array([r.point.x, r.point.y, r.point.z]))
+        o, ray = pts[0], pts[1] - pts[0]
+        if ray[2] > -1e-3:                            # ray does not go down to the floor
+            return None
+        t = (self.plane_z - o[2]) / ray[2]
+        if t <= 0:
+            return None
+        return o + t * ray
 
     def _update_track(self, color, x, y, now):
         best, best_d = None, self.assoc_dist
