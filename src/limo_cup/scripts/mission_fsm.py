@@ -82,6 +82,8 @@ class Mission:
     DWA_FAILURE_GAP = 1.5
     MAX_DWA_RECOVERIES = 2
     MAX_UNSTICK = 2      # in-place replan attempts around a predicted cube conflict
+    STUCK_CUBE_DIST = 0.42  # cube within this range of the robot can be picked to clear a stall
+    STUCK_CUBE_GAP = 0.09   # cube this close to the chassis is physically blocking it
 
     def __init__(self):
         cfg_path = rospy.get_param("~config")
@@ -128,6 +130,7 @@ class Mission:
         self.score_log = []
         self.stuck_pos = None
         self.nav_fails_here = 0
+        self._pending_pick = None  # cube id queued for PICK because it is blocking us
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
         rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
@@ -829,6 +832,13 @@ class Mission:
                 if (self._dwa_failure_duration(rospy.Time.now())
                         >= self.DWA_FAILURE_RECOVERY_DELAY):
                     if dwa_recoveries >= self.MAX_DWA_RECOVERIES:
+                        if self._request_stuck_pick(self._cube_hit_ahead()):
+                            self.cmd_pub.publish(Twist())
+                            reason = (
+                                "DWA failed after %d recoveries; picking blocking cube"
+                                % dwa_recoveries
+                            )
+                            break
                         reason = "DWA failed to produce path after %d recoveries" % dwa_recoveries
                         break
                     dwa_recoveries += 1
@@ -875,6 +885,15 @@ class Mission:
                         continue
                     if imminent:
                         self.cmd_pub.publish(Twist())
+                    stuck_contact = (
+                        cur_pose is not None
+                        and rect_gap(cur_pose, hit[0], hit[1]) <= self.STUCK_CUBE_GAP
+                    )
+                    if (cube_replans >= self.MAX_UNSTICK or stuck_contact) and \
+                            self._request_stuck_pick(hit):
+                        self.cmd_pub.publish(Twist())
+                        reason = "stuck against cube at (%.2f, %.2f); picking it" % hit
+                        break
                     if cube_replans < self.MAX_UNSTICK:
                         cube_replans += 1
                         self._replan_around_cube(hit, goal, imminent=imminent)
@@ -904,6 +923,10 @@ class Mission:
                             self.STALL_WINDOW, cur[0], cur[1],
                             self.win_stats["max_lin"], self.win_stats["max_ang"])
                         self.stall_report()
+                        if self._request_stuck_pick():
+                            self.cmd_pub.publish(Twist())
+                            reason = "stalled on a cube; picking it to get unstuck"
+                            break
                         if not stall_cleared:
                             self._cancel_move_base()
                             self._recover_from_dwa_failure(x, y, face_target=face_first)
@@ -977,6 +1000,74 @@ class Mission:
             if j is not None:
                 return pts_target[j]
         return None
+
+    def _stuck_cube_candidate(self, hint_xy=None, max_dist=None):
+        """Own-side cube that is blocking/stalling the robot and can be picked to free it.
+
+        Prefers the cube the planner was about to hit (`hint_xy`), then a cube
+        touching/next to the chassis, then the current target cube sitting just
+        ahead (failed final approach). Never picks while already holding a cube.
+        Returns the cube dict or None.
+        """
+        if getattr(self, "held_id", None):
+            return None
+        pose = self._pose3()
+        if pose is None:
+            return None
+        if max_dist is None:
+            max_dist = self.STUCK_CUBE_DIST
+        transferred = self._transferred_snapshot()
+        max_fail = self.cfg["max_grasp_retries"] + 1
+        best = None
+        for c in self.cubes:
+            if c["id"] in transferred or c["id"] == self.held_id:
+                continue
+            if not on_own_side(c, self.own_side, self.wall_y):
+                continue
+            if not cube_clear_of_walls(c, self.cfg["arena"], self.cfg["cube_size"],
+                                       self.cfg["cube_wall_clearance"]):
+                continue
+            if self.failures.get(c["id"], 0) >= max_fail:
+                continue
+            d = math.hypot(c["x"] - pose[0], c["y"] - pose[1])
+            if d > max_dist:
+                continue
+            if hint_xy is not None and math.hypot(c["x"] - hint_xy[0],
+                                                  c["y"] - hint_xy[1]) < 0.08:
+                rank = (0, d)
+            else:
+                gap = rect_gap(pose, c["x"], c["y"])
+                a, l = to_robot_frame(pose, c["x"], c["y"])
+                if gap <= self.STUCK_CUBE_GAP:
+                    rank = (1, gap)
+                elif c["id"] == self.target_id and 0.0 < a <= max_dist and abs(l) <= 0.26:
+                    rank = (2, d)
+                else:
+                    continue
+            if best is None or rank < best[0]:
+                best = (rank, c)
+        return best[1] if best else None
+
+    def _request_stuck_pick(self, hint_xy=None):
+        """Queue picking the cube that is blocking us (handled by run() -> PICK)."""
+        c = self._stuck_cube_candidate(hint_xy)
+        if c is None:
+            return False
+        self._pending_pick = c["id"]
+        rospy.logwarn(
+            "stuck on cube %s (%s) at (%.2f, %.2f): picking it to get free",
+            c["id"], c.get("color", "?"), c["x"], c["y"],
+        )
+        return True
+
+    def _begin_pick_target(self, c):
+        """Make cube `c` the arm's target (the pick service reads limo_cup/target_cube)."""
+        if c["id"] != self.target_id:
+            self.target_id = c["id"]
+            self.target_pub.publish(String(data=c["id"]))
+            # Let old non-target marks expire and cube_layer re-mark with the new target free.
+            rospy.sleep(0.55)
+            self._clear_costmaps()
 
     def _replan_around_cube(self, cube_xy, goal, imminent=False):
         """Refresh the obstacle layer and retry from the current pose (nudging clear if imminent)."""
@@ -1737,6 +1828,25 @@ class Mission:
         wall_fails = 0
         nav_failed = False
         while not rospy.is_shutdown():
+            if self._pending_pick:
+                pid = self._pending_pick
+                self._pending_pick = None
+                pc = next((c for c in self.cubes if c["id"] == pid), None)
+                if pc is not None and not getattr(self, "held_id", None):
+                    xy = self._safe_xy()
+                    rx, ry = xy if xy is not None else (pc["x"], pc["y"])
+                    rospy.logwarn(
+                        "picking blocking cube %s (%s) near (%.2f, %.2f) to get unstuck",
+                        pc["id"], pc.get("color", "?"), rx, ry,
+                    )
+                    self._cancel_move_base()
+                    self._begin_pick_target(pc)
+                    cube = pc
+                    cube_is_held = False
+                    nav_failed = False
+                    self.nav_fails_here = 0
+                    state = "PICK"
+                    continue
             if self.explored_at is None:  # stay quiet while idling
                 rospy.loginfo("state: %s", state)
             if state == "SELECT":
@@ -2233,6 +2343,20 @@ class Mission:
                 self.mb.cancel_all_goals()
                 self.mb.wait_for_result(rospy.Duration(0.3))
                 cur_xy = self._safe_xy()
+                if nav_failed and not holding:
+                    sc = self._stuck_cube_candidate()
+                    if sc is not None:
+                        rospy.logwarn(
+                            "navigation failed while cube %s (%s) is blocking; picking it",
+                            sc["id"], sc.get("color", "?"),
+                        )
+                        self._begin_pick_target(sc)
+                        cube = sc
+                        cube_is_held = False
+                        nav_failed = False
+                        self.nav_fails_here = 0
+                        state = "PICK"
+                        continue
                 if nav_failed:
                     close_cube = (
                         cur_xy is not None
