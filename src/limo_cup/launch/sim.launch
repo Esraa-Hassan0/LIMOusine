@@ -4,6 +4,8 @@
      Robot model: urdf/limo_cobot.xacro (dimensions in config/arm.yaml, meshes from
      limo_description and limo_cup/meshes). -->
 <launch>
+  <!-- headless container: Mesa needs software GL for gzserver (exit 139 without this) -->
+  <env name="LIBGL_ALWAYS_SOFTWARE" value="1"/>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
   <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
   <arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>
