@@ -14,8 +14,8 @@
   <arg name="x" default="0.0"/>
   <arg name="y" default="-0.8"/>
   <arg name="yaw" default="0.0"/>
-  <arg name="cam_w" default="640"/>
-  <arg name="cam_h" default="480"/>
+  <arg name="cam_w" default="320"/>
+  <arg name="cam_h" default="240"/>
   <arg name="cam_rate" default="10"/>
 
   <!-- "/r1" or "" (topic prefix), "r1/" or "" (TF frame prefix) -->

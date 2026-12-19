@@ -355,7 +355,7 @@
         <baseline>0.05</baseline>
         <alwaysOn>true</alwaysOn>
         <updateRate>$(arg cam_rate)</updateRate>
-        <robotNamespace>${nsp}</robotNamespace>   <!-- topics: <ns>/limo/color/... -->
+        <robotNamespace>${nsp}/</robotNamespace>   <!-- topics: <ns>/limo/color/... (empty ns must not be '' or the plugin falls back to the model name and doubles it) -->
         <cameraName>limo</cameraName>
         <imageTopicName>color/image_raw</imageTopicName>
         <cameraInfoTopicName>color/camera_info</cameraInfoTopicName>
