@@ -10,9 +10,9 @@ global_costmap:
   # obstacle is 'free' for navfn and 'in collision' for DWA (the stall reports show lethal cells
   # at the front edge of the footprint). Padding the GLOBAL footprint makes the inscribed radius
   # 0.16 m while inflation_radius 0.30 keeps paths clear without marking tight start poses lethal.
-  footprint_padding: 0.05
+  footprint_padding: 0.03
   inflation_layer:
-    inflation_radius: 0.30
+    inflation_radius: 0.28
     cost_scaling_factor: 6.0
   # Keep cube obstacles in the global route as well as the local controller map.
   obstacle_layer:
