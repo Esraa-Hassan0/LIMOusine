@@ -552,6 +552,7 @@ class ArmController:
                 self.backend.detach()
                 self._open()
                 self.holding, self.held_model, self.held_target = False, None, None
+                self._go_stow()
             cxy = self.target_xy()
             if cxy is None:
                 return self._fail("no target cube known", stow=False)
@@ -601,20 +602,25 @@ class ArmController:
             if plan is None:
                 return self._fail("no arm solution to clear the wall from %.2f m" % dist)
             rospy.loginfo("[arm] transfer from %.3f m, tool pitch %.0f deg", dist, math.degrees(plan["pitch"]))
+            model = self.held_model
+            released = False
             try:
                 self._move(self._q6(plan["cross"][0]))
                 self._path(plan["cross"], speed=0.8)
                 # self._path(plan["lower"], speed=0.5)
                 rospy.sleep(0.3)
                 self.backend.detach()                     # release: the cube drops and settles
+                released = True
+                # The cube is no longer held even if the retract/stow below fails.
+                self.holding, self.held_model, self.held_target = False, None, None
                 self._open()
                 rospy.sleep(1.0)
                 # self._path(plan["lower"][::-1], speed=0.6)
                 self._path(plan["cross"][::-1], speed=0.8)
-                model = self.held_model
-                self.holding, self.held_model, self.held_target = False, None, None
                 self._go_stow()
             except Exception as e:
+                if released:
+                    return self._fail("transfer failed after release: %s" % e)
                 return self._fail("transfer failed: %s" % e)
             ok, note = self._verify_transferred(model)
             if not ok:

@@ -131,6 +131,7 @@ class Mission:
         self.stuck_pos = None
         self.nav_fails_here = 0
         self._pending_pick = None  # cube id queued for PICK because it is blocking us
+        self._stuck_pick_id = None  # cube id when PICK was entered to clear a blockage
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
         rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
@@ -1014,6 +1015,15 @@ class Mission:
         pose = self._pose3()
         if pose is None:
             return None
+        # The arm fine-aligns by rotating/creeping the base and does not check walls.
+        # Close to any arena wall, leave it to the escape/back-out recovery instead.
+        arena = self.cfg["arena"]
+        wall_clearance = min(
+            arena["half_width_x"] - abs(pose[0]),
+            arena["depth_per_side"] - abs(pose[1] - self.wall_y),
+        )
+        if wall_clearance < 0.28:
+            return None
         if max_dist is None:
             max_dist = self.STUCK_CUBE_DIST
         transferred = self._transferred_snapshot()
@@ -1032,15 +1042,19 @@ class Mission:
             d = math.hypot(c["x"] - pose[0], c["y"] - pose[1])
             if d > max_dist:
                 continue
+            # Only cubes in front/slightly to the side: the arm cannot reach behind us, and
+            # spinning toward a cube beside the chassis would just push it away.
+            a, l = to_robot_frame(pose, c["x"], c["y"])
+            if a < 0.02 or abs(math.atan2(l, a)) > math.radians(75.0):
+                continue
             if hint_xy is not None and math.hypot(c["x"] - hint_xy[0],
                                                   c["y"] - hint_xy[1]) < 0.08:
                 rank = (0, d)
             else:
                 gap = rect_gap(pose, c["x"], c["y"])
-                a, l = to_robot_frame(pose, c["x"], c["y"])
                 if gap <= self.STUCK_CUBE_GAP:
                     rank = (1, gap)
-                elif c["id"] == self.target_id and 0.0 < a <= max_dist and abs(l) <= 0.26:
+                elif c["id"] == self.target_id and a <= max_dist and abs(l) <= 0.26:
                     rank = (2, d)
                 else:
                     continue
@@ -1062,6 +1076,14 @@ class Mission:
 
     def _begin_pick_target(self, c):
         """Make cube `c` the arm's target (the pick service reads limo_cup/target_cube)."""
+        # A previous failed approach may have dropped a no-go zone on this cube. It is now
+        # the target, so that zone must go or move_base keeps refusing to plan around it.
+        live = self._live_zones()
+        kept = [z for z in live
+                if math.hypot(z["x"] - c["x"], z["y"] - c["y"]) > 0.15]
+        if len(kept) != len(live):
+            self.zones = kept
+            self.zone_pub.publish(String(data=json.dumps(kept)))
         if c["id"] != self.target_id:
             self.target_id = c["id"]
             self.target_pub.publish(String(data=c["id"]))
@@ -1827,6 +1849,7 @@ class Mission:
         cube_is_held = False
         wall_fails = 0
         nav_failed = False
+        stuck_pick_failed = False
         while not rospy.is_shutdown():
             if self._pending_pick:
                 pid = self._pending_pick
@@ -1845,6 +1868,8 @@ class Mission:
                     cube_is_held = False
                     nav_failed = False
                     self.nav_fails_here = 0
+                    self.stuck_pos = None
+                    self._stuck_pick_id = pc["id"]
                     state = "PICK"
                     continue
             if self.explored_at is None:  # stay quiet while idling
@@ -1961,10 +1986,23 @@ class Mission:
                         self.patrol_once()
                         state = "SELECT"
                         continue
-                    break
                 state = "SELECT"
 
             elif state == "GOTO_CUBE":
+                self._stuck_pick_id = None  # a normal approach is not a stuck-pick attempt
+                if cube is None or not self.cube_visible(cube["id"]):
+                    rospy.logwarn(
+                        "target cube %s is no longer tracked - re-selecting",
+                        cube["id"] if cube else "?",
+                    )
+                    cube = None
+                    cube_is_held = False
+                    nav_failed = False
+                    self.nav_fails_here = 0
+                    self.target_id = None
+                    self.target_pub.publish(String(data=""))
+                    state = "SELECT"
+                    continue
                 rx, ry = self.robot_xy()
                 fail_n = self.failures.get(cube["id"], 0) + self.nav_fail_count.get(cube["id"], 0)
                 cands, wall_face_yaw = cube_approach_candidates(
@@ -2090,10 +2128,24 @@ class Mission:
                     continue
                 if ok:
                     self.nav_fails_here = 0
+                if not ok and (cube is None or not self.cube_visible(cube["id"])):
+                    rospy.logwarn(
+                        "target cube %s vanished while approaching - re-selecting",
+                        cube["id"] if cube else "?",
+                    )
+                    cube = None
+                    cube_is_held = False
+                    nav_failed = False
+                    self.nav_fails_here = 0
+                    self.target_id = None
+                    self.target_pub.publish(String(data=""))
+                    state = "SELECT"
+                    continue
                 nav_failed = not ok
                 state = "PICK" if ok else "RECOVER"
 
             elif state == "PICK":
+                stuck_attempt = cube is not None and self._stuck_pick_id == cube["id"]
                 try:
                     ok = self.pick_srv().success
                 except rospy.ServiceException:
@@ -2113,6 +2165,14 @@ class Mission:
                     # Wipe gripper lidar hits painted at x=0.24 m during pick and wait for
                     # clean lidar + cube_layer/virtual_wall marks before planning to the wall.
                     self._clear_costmaps()
+                if ok:
+                    self._stuck_pick_id = None
+                else:
+                    if stuck_attempt:
+                        # The pick was our way out of a blockage; it failed, so RECOVER must
+                        # also nudge/back out instead of only counting a grasp failure.
+                        stuck_pick_failed = True
+                    self._stuck_pick_id = None
                 wall_fails = 0
                 nav_failed = False
                 state = "GOTO_WALL" if ok else "RECOVER"
@@ -2330,6 +2390,8 @@ class Mission:
                 state = "SELECT" if ok else "RECOVER"
 
             elif state == "RECOVER":
+                recovering_stuck_pick = stuck_pick_failed
+                stuck_pick_failed = False
                 try:
                     holding = self.holding_srv().success
                 except rospy.ServiceException:
@@ -2355,21 +2417,32 @@ class Mission:
                         cube_is_held = False
                         nav_failed = False
                         self.nav_fails_here = 0
+                        self.stuck_pos = None
+                        self._stuck_pick_id = sc["id"]
                         state = "PICK"
                         continue
-                if nav_failed:
+                if nav_failed or recovering_stuck_pick:
+                    target_xy = None
+                    if cube is not None:
+                        target_xy = (cube["x"], cube["y"])
                     close_cube = (
                         cur_xy is not None
-                        and self._cube_clearance(
-                            cur_xy[0], cur_xy[1], (getattr(self, "target_id", None),)
-                        ) < 0.24
+                        and self._cube_clearance(cur_xy[0], cur_xy[1]) < 0.24
                     )
+                    if (
+                        recovering_stuck_pick
+                        and cur_xy is not None
+                        and target_xy is not None
+                        and math.hypot(cur_xy[0] - target_xy[0],
+                                       cur_xy[1] - target_xy[1]) < 0.30
+                    ):
+                        close_cube = True
                     if not self.rotation_clear()[0] or close_cube:
                         self._escape_nudge()
                     self._clear_costmaps()
                     cur_xy = self._safe_xy()
                 escaped_pocket = False
-                if nav_failed and cur_xy is not None:
+                if (nav_failed or recovering_stuck_pick) and cur_xy is not None:
                     if self.stuck_pos and math.hypot(cur_xy[0] - self.stuck_pos[0], cur_xy[1] - self.stuck_pos[1]) < 0.35:
                         self.nav_fails_here += 1
                     else:
@@ -2389,7 +2462,7 @@ class Mission:
                             escaped_pocket = moved >= 0.08
                         self.nav_fails_here = 0
                         self.stuck_pos = None
-                if cube and not holding:
+                if cube and not holding and self.cube_visible(cube["id"]):
                     if not nav_failed:
                         self.failures[cube["id"]] = self.failures.get(cube["id"], 0) + 1
                     else:
