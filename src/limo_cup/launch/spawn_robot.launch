@@ -14,8 +14,8 @@
   <arg name="x" default="0.0"/>
   <arg name="y" default="-0.8"/>
   <arg name="yaw" default="0.0"/>
-  <arg name="cam_w" default="640"/>
-  <arg name="cam_h" default="480"/>
+  <arg name="cam_w" default="320"/>
+  <arg name="cam_h" default="240"/>
   <arg name="cam_rate" default="10"/>
 
   <!-- "/r1" or "" (topic prefix), "r1/" or "" (TF frame prefix) -->
@@ -32,7 +32,7 @@
 
     <!-- arm + gripper controllers (gazebo_ros_control plugin lives in the URDF, namespace <ns>/arm_ctrl) -->
     <rosparam file="$(find limo_cup)/config/arm_controllers.yaml" command="load" ns="arm_ctrl"/>
-    <node name="arm_controller_spawner" pkg="controller_manager" type="spawner" ns="arm_ctrl" output="screen"
+    <node name="arm_controller_spawner" pkg="limo_cup" type="controller_spawner.py" ns="arm_ctrl" output="screen"
           args="--timeout 120 joint_state_controller
                 joint1_position_controller joint2_position_controller joint3_position_controller
                 joint4_position_controller joint5_position_controller joint6_position_controller

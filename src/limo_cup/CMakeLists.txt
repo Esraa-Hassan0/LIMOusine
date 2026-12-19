@@ -25,6 +25,7 @@ catkin_install_python(PROGRAMS
   scripts/scan_self_filter.py
   scripts/diag_blocked.py
   scripts/arm_controller.py
+  scripts/controller_spawner.py
   scripts/arm_kinematics.py
   scripts/arm_demo.py
   scripts/mission_fsm.py
@@ -32,6 +33,6 @@ catkin_install_python(PROGRAMS
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
-install(DIRECTORY launch worlds config urdf meshes
+install(DIRECTORY launch worlds config urdf
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )

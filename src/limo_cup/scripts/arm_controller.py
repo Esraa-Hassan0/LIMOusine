@@ -40,6 +40,7 @@ from tf.transformations import (euler_from_quaternion, inverse_matrix, quaternio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_kinematics import Arm  # noqa: E402
+from nav_utils import motion_hits  # noqa: E402
 import robot_cfg  # noqa: E402
 
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
@@ -276,6 +277,23 @@ class ArmController:
                 return (c["x"], c["y"])
         return self.cache.get(self.target_id)
 
+    def _other_floor_cubes(self, exclude_id, ref_xy=None):
+        """(x, y) positions of floor cubes other than `exclude_id` (and close same-color dupes)."""
+        ref_color = next((c.get("color") for c in self.cubes if c["id"] == exclude_id), None)
+        out = []
+        for c in self.cubes:
+            if c["id"] == exclude_id:
+                continue
+            if (
+                ref_xy is not None
+                and ref_color is not None
+                and c.get("color") == ref_color
+                and math.hypot(c["x"] - ref_xy[0], c["y"] - ref_xy[1]) < 0.07
+            ):
+                continue
+            out.append((c["x"], c["y"]))
+        return out
+
     def robot_pose(self):
         try:
             t = self.tf.lookup_transform(self.map_frame, self.base_frame, rospy.Time(0), rospy.Duration(0.5))
@@ -384,7 +402,7 @@ class ArmController:
                 return True
             if abs(bearing) > 0.08 or bx <= 0:
                 w = clip(2.0 * bearing, -d["turn_speed"], d["turn_speed"])
-                self._drive(0.0, w if abs(w) >= 0.40 else math.copysign(0.40, w))
+                cmd_v, cmd_w = 0.0, (w if abs(w) >= 0.40 else math.copysign(0.40, w))
             else:
                 v = clip(1.5 * err, -d["creep_speed"], d["creep_speed"])
                 if v < 0:
@@ -393,7 +411,13 @@ class ArmController:
                         self._stop()
                         rospy.logwarn("[arm] cube too close and reverse budget used up")
                         return False
-                self._drive(v, clip(1.2 * bearing, -0.25, 0.25))
+                cmd_v, cmd_w = v, clip(1.2 * bearing, -0.25, 0.25)
+            other_pts = self._other_floor_cubes(self.target_id, ref_xy=cxy)
+            if motion_hits(pose, cmd_v, cmd_w, other_pts, horizon=0.25, dt=0.05, margin=0.028) is not None:
+                self._stop()
+                rospy.logwarn("[arm] aborting base servo to avoid hitting a nearby floor cube")
+                return False
+            self._drive(cmd_v, cmd_w)
             rate.sleep()
         self._stop()
         return False
@@ -445,7 +469,7 @@ class ArmController:
                     self._stop()
                     rospy.logwarn("[arm] reverse budget used up at %.3f m from the wall", dist)
                     break
-                self._drive(-0.06, clip(1.5 * yerr, -0.20, 0.20))
+                cmd_v, cmd_w = -0.06, clip(1.5 * yerr, -0.20, 0.20)
                 prog_t = None
             elif not yaw_ok and dist < SAFE_SPIN:
                 # need to turn but too close to the wall to swing the corners: back out first
@@ -454,11 +478,11 @@ class ArmController:
                     self._stop()
                     rospy.logwarn("[arm] cannot back out far enough to turn (%.3f m)", dist)
                     break
-                self._drive(-0.06, clip(1.2 * yerr, -0.20, 0.20))
+                cmd_v, cmd_w = -0.06, clip(1.2 * yerr, -0.20, 0.20)
                 prog_t = None
             elif not yaw_ok:
                 w = clip(1.8 * yerr, -d["turn_speed"], d["turn_speed"])
-                self._drive(0.0, w if abs(w) >= 0.40 else math.copysign(0.40, yerr))
+                cmd_v, cmd_w = 0.0, (w if abs(w) >= 0.40 else math.copysign(0.40, yerr))
                 prog_t = None
             else:
                 # yaw is fine and dist > hi: creep forward with heading hold
@@ -469,7 +493,13 @@ class ArmController:
                     boost = min(boost + 0.03, 0.10)      # not moving: deadband or light contact
                     prog_t, prog_d = now, dist
                 v = clip(1.2 * (dist - d["wall_dist"]), v_min, v_max) + boost
-                self._drive(min(v, 0.12), clip(1.5 * yerr, -0.25, 0.25))
+                cmd_v, cmd_w = min(v, 0.12), clip(1.5 * yerr, -0.25, 0.25)
+            other_pts = self._other_floor_cubes(self.held_target)
+            if motion_hits(pose, cmd_v, cmd_w, other_pts, horizon=0.25, dt=0.05, margin=0.028) is not None:
+                self._stop()
+                rospy.logwarn("[arm] aborting base servo to avoid hitting a nearby floor cube")
+                return False
+            self._drive(cmd_v, cmd_w)
             rate.sleep()
         self._stop()
         if dist is not None and lo - 0.01 <= dist <= dmax and yerr is not None \

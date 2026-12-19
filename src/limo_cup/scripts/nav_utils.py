@@ -5,23 +5,21 @@ import threading
 import numpy as np
 
 
-def stall_action(prev, cur, cleared, min_move=0.10, min_turn=0.35):
+def stall_action(prev, cur, cleared, min_move=0.10, min_turn=0.35, allow_turn_only=True):
     """Decide what to do about a goal that may be stalled.
 
     prev, cur : (x, y, yaw) of the robot at the start / end of one check window.
     cleared   : True if the costmaps were already cleared during this goal.
 
-    Returns "ok"    - the robot moved >= min_move m or turned >= min_turn rad: progress.
+    Returns "ok"    - the robot moved >= min_move m or (when allow_turn_only) turned >= min_turn rad.
             "clear" - no progress, first time: clear the costmaps (stale obstacle
                       cells under the robot can make DWA reject every trajectory).
             "abort" - no progress even after clearing: give up on the goal early.
-    Turning counts as progress because the robot must rotate toward the goal
-    before it can drive, which takes a few seconds with no translation.
     """
     moved = math.hypot(cur[0] - prev[0], cur[1] - prev[1])
     d = cur[2] - prev[2]
     turned = abs(math.atan2(math.sin(d), math.cos(d)))
-    if moved >= min_move or turned >= min_turn:
+    if moved >= min_move or (allow_turn_only and turned >= min_turn):
         return "ok"
     return "abort" if cleared else "clear"
 
@@ -101,15 +99,19 @@ def patrol_waypoints(half_width_x, depth_per_side, own_side, wall_y, margin=0.55
     ]
 
 
-def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.16, half_y=0.11):
-    """Return (max_cell_cost, mean_cell_cost) across the robot footprint outline."""
+def _footprint_cost_stats(cost, resolution, origin_xy, px, py, pyaw,
+                          lethal=100, half_x=0.17, half_y=0.12):
+    """Return (max_val, mean_val, center_val, n_lethal100) across a dense 21-point footprint."""
     ox, oy = origin_xy
     h, w = cost.shape
     c, s = math.cos(pyaw), math.sin(pyaw)
     pts = (
-        (0.0, 0.0),
-        (half_x, half_y), (half_x, -half_y), (-half_x, half_y), (-half_x, -half_y),
-        (half_x, 0.0), (-half_x, 0.0), (0.0, half_y), (0.0, -half_y),
+        (-half_x, -half_y), (-0.5 * half_x, -half_y), (0.0, -half_y), (0.5 * half_x, -half_y), (half_x, -half_y),
+        (-half_x,  half_y), (-0.5 * half_x,  half_y), (0.0,  half_y), (0.5 * half_x,  half_y), (half_x,  half_y),
+        (-half_x, -0.5 * half_y), (-half_x, 0.0), (-half_x, 0.5 * half_y),
+        ( half_x, -0.5 * half_y), ( half_x, 0.0), ( half_x, 0.5 * half_y),
+        (-0.5 * half_x, 0.0), (0.0, 0.0), (0.5 * half_x, 0.0),
+        (0.0, -0.5 * half_y), (0.0, 0.5 * half_y),
     )
     vals = []
     for lx, ly in pts:
@@ -122,11 +124,27 @@ def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.1
             vals.append(99 if v < 0 else v)
         else:
             vals.append(100)
-    return max(vals), sum(vals) / len(vals)
+    cci = int((px - ox) / resolution)
+    cri = int((py - oy) / resolution)
+    if 0 <= cri < h and 0 <= cci < w:
+        cv = int(cost[cri, cci])
+        center_val = 99 if cv < 0 else cv
+    else:
+        center_val = 100
+    n_lethal100 = sum(1 for v in vals if v >= lethal)
+    return max(vals), sum(vals) / len(vals), center_val, n_lethal100
+
+
+def _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw, half_x=0.17, half_y=0.12):
+    """Return (max_cell_cost, mean_cell_cost) across the robot footprint outline."""
+    max_val, mean_val, _, _ = _footprint_cost_stats(
+        cost, resolution, origin_xy, px, py, pyaw, half_x=half_x, half_y=half_y
+    )
+    return max_val, mean_val
 
 
 def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None,
-                      clearance_thresh=90):
+                      clearance_thresh=100):
     """Choose a short recovery (vx, wz) that increases clearance from obstacle cost bands.
 
     veto(vx, wz) -> True rejects a candidate (e.g. it would hit a cube, which the costmap does
@@ -137,12 +155,18 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None
     cands = (
         (0.12, 0.0),
         (-0.12, 0.0),
+        (0.12, 0.35),
+        (0.12, -0.35),
+        (-0.12, 0.35),
+        (-0.12, -0.35),
         (0.11, 0.60),
         (0.11, -0.60),
         (-0.11, 0.60),
         (-0.11, -0.60),
-        (0.0, 0.65),
-        (0.0, -0.65),
+        (0.09, 0.80),
+        (0.09, -0.80),
+        (-0.09, 0.80),
+        (-0.09, -0.80),
     )
     best_score = -1e9
     best_cmd = (-0.16, 0.0)
@@ -161,6 +185,9 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None
             if step < 4:
                 mid_max = max(mid_max, sm)
         end_max, end_mean = _sample_footprint_cost(cost, resolution, origin_xy, px, py, pyaw)
+        end_pad_n100 = _footprint_cost_stats(
+            cost, resolution, origin_xy, px, py, pyaw, half_x=0.18, half_y=0.13
+        )[3]
         end_clear = nearest_blocked(cost, resolution, origin_xy, px, py, search=0.6,
                                     thresh=clearance_thresh)
         end_clear = 0.6 if end_clear is None else end_clear
@@ -170,8 +197,8 @@ def best_escape_twist(cost, resolution, origin_xy, x, y, yaw, dur=1.1, veto=None
             - 0.08 * end_max
             - 0.04 * end_mean
             - 0.015 * mid_max
+            - 40.0 * end_pad_n100
             + (0.06 if vx > 0 else 0.0)
-            - (0.25 if vx == 0 else 0.0)
         )
         if score > best_score:
             best_score = score
@@ -232,13 +259,39 @@ def wall_gap(pose, wall_y, own_side, hx=FOOT_HX, hy=FOOT_HY):
     return best
 
 
-def grid_motion_ok(cost, resolution, origin_xy, pose, v, w, horizon=0.6, dt=0.2, lethal=99):
-    """False if rolling out (v, w) puts the chassis outline on an inscribed/lethal cell that is
-    WORSE than where it is now (a robot that already sits in the band may reverse out of it)."""
-    cur, _ = _sample_footprint_cost(cost, resolution, origin_xy, pose[0], pose[1], pose[2])
+def grid_motion_ok(cost, resolution, origin_xy, pose, v, w, horizon=0.6, dt=0.1, lethal=100):
+    """False if rolling out (v, w) puts the chassis perimeter into a lethal (100) cell or the
+    robot center into an inscribed/lethal (>=99) cell, or fails to improve when starting blocked."""
+    cur_max, cur_mean, cur_center, cur_n100 = _footprint_cost_stats(
+        cost, resolution, origin_xy, pose[0], pose[1], pose[2], lethal=lethal
+    )
+    cur_blocked = (cur_n100 > 0 or cur_center >= 99)
+    best_n100 = cur_n100
+    left_center99 = False
+    end_mean, end_center, end_n100 = cur_mean, cur_center, cur_n100
     for x, y, th in predict_poses(pose, v, w, horizon, dt):
-        m, _ = _sample_footprint_cost(cost, resolution, origin_xy, x, y, th)
-        if m >= lethal and m > cur:
+        _m, mean, center, n100 = _footprint_cost_stats(
+            cost, resolution, origin_xy, x, y, th, lethal=lethal
+        )
+        if not cur_blocked:
+            if n100 > 0 or center >= 99:
+                return False
+        else:
+            if n100 > best_n100:
+                return False
+            if cur_center >= 99:
+                if center < 99:
+                    left_center99 = True
+                elif left_center99:
+                    return False
+        best_n100 = min(best_n100, n100)
+        end_mean, end_center, end_n100 = mean, center, n100
+    if cur_blocked:
+        if not (
+            end_n100 < cur_n100
+            or (cur_center >= 99 and end_center < 99)
+            or end_mean < cur_mean - 1.0
+        ):
             return False
     return True
 
@@ -328,6 +381,9 @@ if __name__ == "__main__":
     assert stall_action((0, 0, 3.1), (0, 0, -3.1), cleared=False) == "clear"
     # yaw wrap-around: a real 1 rad turn across the +-pi seam counts as progress
     assert stall_action((0, 0, 3.0), (0, 0, -2.28), cleared=True) == "ok"
+    # spin-in-place without translation is flagged when allow_turn_only=False
+    assert stall_action((0, 0, 0), (0.01, 0.0, 1.2), cleared=False, allow_turn_only=False) == "clear"
+    assert stall_action((0, 0, 0), (0.01, 0.0, 1.2), cleared=True, allow_turn_only=False) == "abort"
     print("stall_action ok")
     # robot at origin facing north: a point 1 m north is 1 m ahead, a point 1 m west is 1 m left
     a, l = to_robot_frame((0.0, 0.0, math.pi / 2), 0.0, 1.0)
@@ -371,7 +427,7 @@ if __name__ == "__main__":
     cw = np.zeros((40, 40), dtype=np.int16)
     cw[:12, :] = 100  # south wall up to y = 1.2
     vx, wz = best_escape_twist(cw, 0.1, (0, 0), 2.0, 1.26, 0.0)
-    assert (vx > 0 and wz > 0) or (vx < 0 and wz < 0), (vx, wz)
+    assert vx != 0.0 and ((vx > 0 and wz > 0) or (vx < 0 and wz < 0)), (vx, wz)
     # Obstacle straight ahead -> back away (vx < 0)
     ca = np.zeros((40, 40), dtype=np.int16)
     ca[18:23, 21:24] = 100
@@ -421,6 +477,31 @@ if __name__ == "__main__":
     assert grid_motion_ok(g, 0.05, (0, 0), (1.0, 1.0, 0.0), 0.14, 0.0)             # nose 0.34 m short
     assert not grid_motion_ok(g, 0.05, (0, 0), (1.3, 1.0, 0.0), 0.30, 0.0)         # would drive in
     assert grid_motion_ok(g, 0.05, (0, 0), (1.36, 1.0, 0.0), -0.14, 0.0)          # nose touching: back out
+    assert not grid_motion_ok(g, 0.05, (0, 0), (1.36, 1.0, 0.0), 0.14, 0.0)       # nose at 100: driving deeper is rejected
+    g_cube = np.zeros((40, 40), dtype=np.int16)
+    g_cube[22, 21] = 100  # 0.05 m lethal cell at (1.05..1.10, 1.10..1.15): along side edge at (1.08, 1.11)
+    assert _footprint_cost_stats(g_cube, 0.05, (0, 0), 1.0, 1.0, 0.0)[3] >= 1
+
+    # Regression: robot docked facing wall at (0.36, 0.22, -pi/2) with wall+cube 99-halo on perimeter
+    g_trap = np.zeros((60, 60), dtype=np.int16)  # res=0.05, origin=(-1.5, -1.5)
+    for ri in range(60):
+        wy = -1.5 + (ri + 0.5) * 0.05
+        for ci in range(60):
+            wx = -1.5 + (ci + 0.5) * 0.05
+            d_min = min(
+                max(0.0, wy),  # wall at y <= 0.0
+                math.hypot(wx - 0.19, wy - 0.18),  # cube to the right
+                math.hypot(wx - 0.22, wy - 0.43),  # rear-right cube halo
+            )
+            if d_min <= 0.01:
+                g_trap[ri, ci] = 100
+            elif d_min <= 0.13:
+                g_trap[ri, ci] = 99
+            elif d_min <= 0.25:
+                g_trap[ri, ci] = int(98 * math.exp(-5.5 * (d_min - 0.13)))
+    assert grid_motion_ok(g_trap, 0.05, (-1.5, -1.5), (0.36, 0.22, -math.pi / 2), -0.10, -0.75)
+    esc = best_escape_twist(g_trap, 0.05, (-1.5, -1.5), 0.36, 0.22, -math.pi / 2, dur=0.5)
+    assert esc is not None and esc[0] < 0.0, f"expected reverse escape twist, got {esc}"
     print("grid_motion_ok ok")
     assert abs(seg_point_dist((0, 0), (1, 0), (0.5, 0.3)) - 0.3) < 1e-9
     assert abs(seg_point_dist((0, 0), (1, 0), (2.0, 0.0)) - 1.0) < 1e-9
@@ -445,5 +526,5 @@ if __name__ == "__main__":
     ca[18:23, 21:24] = 100                            # obstacle straight ahead -> normally back away
     assert best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0, veto=lambda a, b: True) is None
     free = best_escape_twist(ca, 0.1, (0, 0), 2.0, 2.0, 0.0, veto=lambda a, b: a < 0)
-    assert free is not None and free[0] >= 0, free
+    assert free is not None and free[0] > 0, free
     print("best_escape_twist veto ok")

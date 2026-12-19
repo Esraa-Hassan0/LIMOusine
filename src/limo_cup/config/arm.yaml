@@ -25,7 +25,7 @@ lidar:
   max_range: 8.0
   # The arm column stands next to the lidar plane and blocks the rear. +-2.44 rad = +-140 deg.
   half_fov: 2.44
-camera:                  # Orbbec Dabai (aligned with limo_base.dae camera lens)
+camera:                  # Orbbec Dabai
   x: 0.084
   z: 0.135
   pitch_down: 0.30       # rad
@@ -36,7 +36,7 @@ camera:                  # Orbbec Dabai (aligned with limo_base.dae camera lens)
 # ---- arm geometry (myCobot 280: link lengths 131.22 / 110.4 / 96 mm, 280 mm radius) ----
 arm:
   mount_x: 0.030         # (ASSUMED) arm base position on the top deck, from base_link
-  mount_z: 0.095         # top deck height above base_link (aligned with limo_base.dae deck)
+  mount_z: 0.095         # top deck height above base_link
   d1: 0.1312             # deck -> shoulder (joint 2) axis
   L1: 0.1104             # shoulder -> elbow
   L2: 0.0960             # elbow -> wrist (joint 4)
