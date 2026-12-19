@@ -8,6 +8,8 @@
        roslaunch limo_cup full_dual.launch cube_source:=oracle gui:=false
 -->
 <launch>
+  <!-- headless container: Mesa needs software GL for gzserver (exit 139 without this) -->
+  <env name="LIBGL_ALWAYS_SOFTWARE" value="1"/>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
   <arg name="gui" default="true"/>
   <arg name="cube_source" default="camera"/>

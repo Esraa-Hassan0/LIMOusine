@@ -33,6 +33,6 @@ catkin_install_python(PROGRAMS
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
-install(DIRECTORY launch worlds config urdf meshes
+install(DIRECTORY launch worlds config urdf
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )

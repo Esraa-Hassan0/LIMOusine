@@ -1,9 +1,10 @@
 <?xml version="1.0"?>
 <!-- Gazebo arena + ONE LIMO Cobot (LIMO Pro + myCobot 280 + gripper), old single-robot names
      (/cmd_vel, /limo/scan, /arm_ctrl ...). Two robots: full_dual.launch.
-     Robot model: urdf/limo_cobot.xacro (dimensions in config/arm.yaml, meshes from
-     limo_description and limo_cup/meshes). -->
+     Robot model: urdf/limo_cobot.xacro (dimensions in config/arm.yaml, primitive visuals). -->
 <launch>
+  <!-- headless container: Mesa needs software GL for gzserver (exit 139 without this) -->
+  <env name="LIBGL_ALWAYS_SOFTWARE" value="1"/>
   <arg name="world" default="$(find limo_cup)/worlds/arena.world"/>
   <arg name="robot_xacro" default="$(find limo_cup)/urdf/limo_cobot.xacro"/>
   <arg name="arm_yaml" default="$(find limo_cup)/config/arm.yaml"/>

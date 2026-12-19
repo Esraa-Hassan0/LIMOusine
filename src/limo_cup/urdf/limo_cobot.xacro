@@ -3,8 +3,7 @@
   LIMO Cobot = AgileX LIMO Pro (4-wheel differential, EAI lidar, Orbbec Dabai depth camera, IMU)
   + Elephant Robotics myCobot 280 arm + parallel gripper.
 
-  Visual meshes: AgileX LIMO Pro base & wheels (package://limo_description/meshes/) +
-  Elephant Robotics myCobot 280 M5 & parallel gripper (package://limo_cup/meshes/).
+  Visuals are simple primitives (no meshes).
   Collision geometry stays lightweight primitives, and every kinematic dimension comes from
   config/arm.yaml (single source of truth, shared with scripts/arm_controller.py).
 
@@ -58,8 +57,8 @@
   <!-- ===== chassis ===== -->
   <link name="base_link">
     <visual>
-      <origin xyz="0 0 ${-ch['wheel_radius']}" rpy="0 0 ${pi/2}"/>
-      <geometry><mesh filename="package://limo_description/meshes/limo_base.dae" scale="1 1 1"/></geometry>
+      <origin xyz="0 0 ${ch['body_z']}" rpy="0 0 0"/>
+      <geometry><box size="${ch['length']} ${ch['width']} ${ch['height']}"/></geometry>
     </visual>
     <collision>
       <origin xyz="0 0 ${ch['body_z']}" rpy="0 0 0"/>
@@ -72,8 +71,8 @@
   <xacro:macro name="wheel" params="name sx sy">
     <link name="${name}_link">
       <visual>
-        <origin xyz="0 ${-sy * 0.0218} 0" rpy="${(1 - sy) * pi / 2} 0 0"/>
-        <geometry><mesh filename="package://limo_description/meshes/limo_wheel.dae" scale="1 1 1"/></geometry>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${ch['wheel_radius']}" length="${ch['wheel_width']}"/></geometry>
       </visual>
       <collision>
         <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
@@ -107,7 +106,7 @@
   <xacro:wheel name="rear_left_wheel"   sx="-1" sy="1"/>
   <xacro:wheel name="rear_right_wheel"  sx="-1" sy="-1"/>
 
-  <!-- ===== sensors (rendered by limo_base.dae) ===== -->
+  <!-- ===== sensors ===== -->
   <link name="laser_link">
     <xacro:cyl_inertial m="0.1" r="0.035" h="0.03"/>
   </link>
@@ -142,8 +141,8 @@
   <!-- ===== arm: myCobot 280, joints 1..6 ===== -->
   <link name="arm_base">
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 ${-pi/2}"/>
-      <geometry><mesh filename="package://limo_cup/meshes/mycobot/joint1.dae"/></geometry>
+      <origin xyz="0 0 0.01" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.04" length="0.02"/></geometry>
     </visual>
     <xacro:cyl_inertial m="0.15" r="0.04" h="0.02" oz="0.01"/>
   </link>
@@ -152,24 +151,24 @@
     <origin xyz="${ar['mount_x']} 0 ${ar['mount_z']}" rpy="0 0 0"/>
   </joint>
 
-  <xacro:macro name="arm_link" params="name length radius mass mesh vxyz vrpy">
+  <xacro:macro name="arm_link" params="name length radius mass">
     <link name="${name}">
       <visual>
-        <origin xyz="${vxyz}" rpy="${vrpy}"/>
-        <geometry><mesh filename="package://limo_cup/meshes/mycobot/${mesh}"/></geometry>
+        <origin xyz="0 0 ${length/2}" rpy="0 0 0"/>
+        <geometry><cylinder radius="${radius}" length="${length}"/></geometry>
       </visual>
       <xacro:cyl_inertial m="${mass}" r="${radius}" h="${length}" oz="${length/2}"/>
     </link>
   </xacro:macro>
 
-  <xacro:arm_link name="arm_link1" length="${ar['d1']}" radius="0.032" mass="0.15" mesh="joint2.dae" vxyz="0 0 ${ar['d1'] - 0.06096}" vrpy="0 0 ${-pi/2}"/>
-  <xacro:arm_link name="arm_link2" length="${ar['L1']}" radius="0.025" mass="0.10" mesh="joint3.dae" vxyz="0 -0.028 0" vrpy="0 0 ${-pi/2}"/>
-  <xacro:arm_link name="arm_link3" length="${ar['L2']}" radius="0.022" mass="0.08" mesh="joint4.dae" vxyz="0 0 0" vrpy="0 0 ${pi/2}"/>
-  <xacro:arm_link name="arm_link4" length="${ar['L4']}" radius="0.020" mass="0.08" mesh="joint5.dae" vxyz="0 0.008 0" vrpy="${-pi/2} 0 0"/>
+  <xacro:arm_link name="arm_link1" length="${ar['d1']}" radius="0.032" mass="0.15"/>
+  <xacro:arm_link name="arm_link2" length="${ar['L1']}" radius="0.025" mass="0.10"/>
+  <xacro:arm_link name="arm_link3" length="${ar['L2']}" radius="0.022" mass="0.08"/>
+  <xacro:arm_link name="arm_link4" length="${ar['L4']}" radius="0.020" mass="0.08"/>
   <link name="arm_link5">
     <visual>
-      <origin xyz="0 -0.038 -0.038" rpy="${pi/2} 0 ${pi}"/>
-      <geometry><mesh filename="package://limo_cup/meshes/mycobot/joint6.dae"/></geometry>
+      <origin xyz="0 0 0" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.018" length="0.04"/></geometry>
     </visual>
     <inertial><mass value="0.03"/><inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
   </link>
@@ -178,12 +177,8 @@
        driven kinematically in Gazebo and must never fight the chassis. -->
   <link name="arm_link6">
     <visual>
-      <origin xyz="0 0 -0.003" rpy="0 0 0"/>
-      <geometry><mesh filename="package://limo_cup/meshes/mycobot/joint7.dae"/></geometry>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.018" rpy="0 0 ${pi/2}"/>
-      <geometry><mesh filename="package://limo_cup/meshes/gripper/gripper_base.dae"/></geometry>
+      <origin xyz="0 0 ${ar['L6'] - 0.045}" rpy="0 0 0"/>
+      <geometry><box size="0.034 0.10 0.03"/></geometry>
     </visual>
     <collision>
       <origin xyz="0 0 ${ar['L6'] - 0.045}" rpy="0 0 0"/>
@@ -221,11 +216,11 @@
 
   <!-- ===== gripper fingers: prismatic, symmetric. q = distance of the inner pad from the centre
          line, so the opening width is 2 q. ===== -->
-  <xacro:macro name="finger" params="name side mesh">
+  <xacro:macro name="finger" params="name side">
     <link name="${name}">
       <visual>
-        <origin xyz="0 ${-side * 0.0075} -0.028" rpy="0 0 ${pi/2}"/>
-        <geometry><mesh filename="package://limo_cup/meshes/gripper/${mesh}"/></geometry>
+        <origin xyz="0 ${side * gr['finger_thick'] / 2} 0" rpy="0 0 0"/>
+        <geometry><box size="${gr['finger_depth']} ${gr['finger_thick']} ${gr['finger_len']}"/></geometry>
       </visual>
       <collision>
         <origin xyz="0 ${side * gr['finger_thick'] / 2} 0" rpy="0 0 0"/>
@@ -249,8 +244,8 @@
       <mu1>2.0</mu1><mu2>2.0</mu2><kp>1000000.0</kp><kd>100.0</kd><minDepth>0.0005</minDepth>
     </gazebo>
   </xacro:macro>
-  <xacro:finger name="finger_left"  side="1"  mesh="gripper_left.dae"/>
-  <xacro:finger name="finger_right" side="-1" mesh="gripper_right.dae"/>
+  <xacro:finger name="finger_left"  side="1"/>
+  <xacro:finger name="finger_right" side="-1"/>
 
   <!-- ===== ros_control: one position controller per arm / finger joint ===== -->
   <xacro:macro name="pos_transmission" params="joint">
