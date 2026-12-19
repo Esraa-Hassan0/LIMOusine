@@ -134,6 +134,7 @@ class Mission:
         self.nav_fails_here = 0
         self._pending_pick = None  # cube id queued for PICK because it is blocking us
         self._stuck_pick_id = None  # cube id when PICK was entered to clear a blockage
+        self._better_cube_cache = None  # negative preemption-check cache during GOTO_CUBE
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf)
         rospy.Subscriber("limo_cup/cubes", String, self._cubes_cb, queue_size=1)
@@ -331,8 +332,36 @@ class Mission:
         xy = self._safe_xy()
         if xy is None:
             return False
-        best = self._select_candidate(xy, log_cooldown=False)
-        return best is not None and best["id"] != current_cube["id"]
+        now = rospy.Time.now().to_sec()
+        sig = tuple(sorted(
+            (c["id"], round(c["x"], 2), round(c["y"], 2)) for c in self.cubes
+        ))
+        cache = self._better_cube_cache
+        if cache is not None:
+            cid, csig, cxy, ct = cache
+            if (
+                cid == current_cube["id"]
+                and csig == sig
+                and now - ct < 0.5
+                and math.hypot(xy[0] - cxy[0], xy[1] - cxy[1]) < 0.08
+            ):
+                return False
+        # Fast check first: if even straight-line scoring keeps the current target,
+        # skip the expensive planned-path evaluation.
+        eu_best = self._select_candidate(xy, log_cooldown=False)
+        if eu_best is None or eu_best["id"] == current_cube["id"]:
+            better = False
+        else:
+            # Planned path costs can make a seemingly closer cube unreachable;
+            # confirm with the same path-aware scoring used by SELECT so GOTO_CUBE
+            # does not keep preempting itself on straight-line distance alone.
+            best = self._select_candidate(xy, log_cooldown=False, compute_paths=True)
+            better = best is not None and best["id"] != current_cube["id"]
+        if better:
+            self._better_cube_cache = None
+        else:
+            self._better_cube_cache = (current_cube["id"], sig, xy, now)
+        return better
 
     def _has_higher_penalty_cube(self, current_cube):
         """Deprecated alias for _has_better_cube."""
