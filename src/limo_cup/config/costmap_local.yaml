@@ -5,12 +5,15 @@ local_costmap:
   update_frequency: 10.0
   publish_frequency: 2.0
   rolling_window: true
-  # 4 x 4 m: enough room to arc around a wall/obstacle and to recover from a bad pose.
-  width: 4.0
-  height: 4.0
-  resolution: 0.05           # Meters per cell (matches gmapping delta; ~3x lighter than 0.03)
-  # Keep a 2 cm chassis cushion in DWA so 3 cm cubes + small SLAM/depth errors are never clipped.
+  # 3.4 x 3.4 m at 3 cm resolution (matching gmapping) for crisp obstacle corners.
+  width: 3.4
+  height: 3.4
+  resolution: 0.03           # Meters per cell (matches gmapping delta)
+  # Keep a 2 cm chassis cushion in DWA while keeping 0.36-0.43 m cube passages open.
   footprint_padding: 0.02
+  inflation_layer:
+    inflation_radius: 0.25
+    cost_scaling_factor: 5.5
   obstacle_layer:
     # DWA needs the same non-target cube marks as the global planner. The
     # cube layer keeps the selected target free for the pickup approach.

@@ -1,6 +1,6 @@
 # LIMO Pro chassis + wheels is 0.322 x 0.220 m (arm.yaml & AgileX limo_ros diff params).
 footprint: [[-0.16, -0.11], [-0.16, 0.11], [0.16, 0.11], [0.16, -0.11]]
-footprint_padding: 0.015
+footprint_padding: 0.02
 # Accept slightly older TF: Gazebo republishes odom with duplicate stamps and a stale
 # transform must not freeze the costmap while the robot is moving.
 transform_tolerance: 0.5
@@ -35,7 +35,7 @@ inflation_layer:
   # touches the inscribed band -> 'DWA planner failed to produce path'. A wider, gentler band makes
   # navfn keep ~0.25 m from obstacles wherever the arena allows it.
   inflation_radius: 0.25
-  cost_scaling_factor: 4.5
+  cost_scaling_factor: 5.5
 
 static_layer:
   enabled: true

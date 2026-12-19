@@ -12,14 +12,17 @@ import json
 import math
 
 
-def cube_points(cubes, target_id, ring=0.015, z=0.05):
-    """Obstacle points (x, y, z): ring at physical half-cube radius so every overlapped cell is marked."""
+def cube_points(cubes, target_id, ring=0.025, z=0.05, keep_target_center=True):
+    """Obstacle points (x, y, z): 8-point safety ring around non-target cubes, plus a single
+    center point on `target_id` so move_base/DWA never drive the chassis over the target cube."""
     pts = []
     for c in cubes:
         if c.get("id") == target_id:
+            if keep_target_center:
+                pts.append((c["x"], c["y"], z))
             continue
-        for k in range(4):
-            a = k * math.pi / 2
+        for k in range(8):
+            a = k * math.pi / 4
             pts.append((c["x"] + ring * math.cos(a), c["y"] + ring * math.sin(a), z))
     return pts
 
@@ -48,7 +51,7 @@ def main():
     from std_msgs.msg import Header, String
 
     rospy.init_node("cube_layer")
-    st = {"cubes": [], "target": None, "n": -1, "zones": []}
+    st = {"cubes": [], "target": None, "sig": None, "zones": []}
     # mission_fsm republishes the detector output deduplicated and without transferred cubes
     rospy.Subscriber(rospy.get_param("~cubes_topic", "limo_cup/cubes_clean"), String,
                      lambda m: st.update(cubes=json.loads(m.data)), queue_size=1)
@@ -60,10 +63,15 @@ def main():
     rate = rospy.Rate(rospy.get_param("~rate", 8.0))
     while not rospy.is_shutdown():
         pts = cube_points(st["cubes"], st["target"])
-        if len(pts) // 4 != st["n"]:
-            st["n"] = len(pts) // 4
-            rospy.loginfo("cube layer: %d cube(s) marked as obstacles (target %s kept free)",
-                          st["n"], st["target"])
+        n_non_target = sum(1 for c in st["cubes"] if c.get("id") != st["target"])
+        sig = (n_non_target, st["target"])
+        if sig != st["sig"]:
+            st["sig"] = sig
+            rospy.loginfo(
+                "cube layer: %d non-target cube(s) ringed (target %s center-guarded)",
+                n_non_target,
+                st["target"],
+            )
         hdr = Header(stamp=rospy.Time.now(), frame_id=robot_cfg.map_frame())
         pts = pts + zone_points(st["zones"], rospy.Time.now().to_sec())
         pub.publish(point_cloud2.create_cloud_xyz32(hdr, pts))
@@ -75,8 +83,13 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--test":
         cs = [{"id": "a", "x": 1.0, "y": -1.0}, {"id": "b", "x": -0.5, "y": -0.2}]
         p = cube_points(cs, "a")
-        assert len(p) == 4 and all(abs(x + 0.5) <= 0.016 and abs(y + 0.2) <= 0.016 for x, y, _ in p)
-        assert len(cube_points(cs, None)) == 8 and cube_points([], None) == []
+        assert len(p) == 9
+        assert (1.0, -1.0, 0.05) in p
+        non_t = [pt for pt in p if pt != (1.0, -1.0, 0.05)]
+        assert len(non_t) == 8 and all(abs(x + 0.5) <= 0.026 and abs(y + 0.2) <= 0.026 for x, y, _ in non_t)
+        p_no_target = cube_points(cs, "a", keep_target_center=False)
+        assert len(p_no_target) == 8 and (1.0, -1.0, 0.05) not in p_no_target
+        assert len(cube_points(cs, None)) == 16 and cube_points([], None) == []
         zp = zone_points([{"x": 1.0, "y": 0.5, "r": 0.08, "until": 10.0},
                           {"x": 0.0, "y": 0.0, "r": 0.08, "until": 1.0}], now=5.0)
         assert 20 < len(zp) < 40 and all(abs(x - 1.0) <= 0.09 and abs(y - 0.5) <= 0.09 for x, y, _ in zp)

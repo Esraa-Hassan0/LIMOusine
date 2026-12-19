@@ -12,6 +12,13 @@ own_side: -1            # -1 => y<0 is ours, +1 => y>0 is ours
 cube_size: 0.03         # 3 cm x 3 cm x 3 cm light cardboard cubes
 cube_wall_clearance: 0.01  # Minimum gap (m) between cube face and wall face; allows wall-dropped cubes (~0.05-0.12 m) to be picked.
 cube_points: {red: 5, blue: 3, green: 2, yellow: 1}
+# Target-selection cost: score = cube_points_weight * points
+#                                - cube_distance_weight * robot-to-cube distance
+# With 10/30 one penalty point is worth ~0.33 m of travel, so a cube that is
+# already very close can beat a distant red cube, while comparable distances
+# still favor the higher-value color.
+cube_points_weight: 10.0
+cube_distance_weight: 30.0
 
 # name, x, y, color (2 of each color on own side + 2 of each on opponent side = 8 per side)
 cubes:

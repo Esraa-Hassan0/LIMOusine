@@ -272,6 +272,21 @@ def update_tracks(tracks, detections, next_id, now, assoc_dist=0.18, merge_dist=
     return next_id
 
 
+def purge_picked_track(tracks, cube_id, dup_radius=0.15):
+    """Remove `cube_id` and any close same-color split/duplicate track around its last position."""
+    removed = tracks.pop(cube_id, None)
+    if removed is None:
+        return []
+    purged = [cube_id]
+    rx, ry, rcolor = removed["x"], removed["y"], removed["color"]
+    for tid in list(tracks.keys()):
+        t = tracks[tid]
+        if t["color"] == rcolor and math.hypot(t["x"] - rx, t["y"] - ry) <= dup_radius:
+            tracks.pop(tid, None)
+            purged.append(tid)
+    return purged
+
+
 class CubeDetector:
     """RGB-D color/depth tracker publishing persistent own-side cubes in map coordinates."""
 
@@ -320,9 +335,9 @@ class CubeDetector:
         if not cube_id:
             return
         with self.lock:
-            removed = self.tracks.pop(cube_id, None)
+            purged = purge_picked_track(self.tracks, cube_id, dup_radius=0.15)
             payload = self._serialize_tracks()
-        if removed is not None:
+        if purged:
             self.pub.publish(String(payload))
 
     def _serialize_tracks(self):
@@ -541,6 +556,17 @@ def _run_tests():
     assert is_floor_height(0.015, cam_z=0.180) is True    # odom z=0.045: floor=0.0, cube=+0.015
     assert is_floor_height(0.080, cam_z=0.135) is False   # lifted cube (~0.125 m above floor)
     assert is_floor_height(0.155, cam_z=0.135) is False   # stowed carried cube / arm texture
+
+    # 9. purge_picked_track removes close same-color split tracks while keeping others.
+    tracks = {
+        "cube_1": {"color": "green", "x": 1.15, "y": -0.52, "hits": 5},
+        "cube_2": {"color": "green", "x": 1.26, "y": -0.51, "hits": 3},
+        "cube_3": {"color": "yellow", "x": 1.22, "y": -0.51, "hits": 4},
+        "cube_4": {"color": "green", "x": 1.45, "y": -0.52, "hits": 4},
+    }
+    purged = purge_picked_track(tracks, "cube_1", dup_radius=0.15)
+    assert set(purged) == {"cube_1", "cube_2"}, purged
+    assert set(tracks.keys()) == {"cube_3", "cube_4"}, tracks
 
     print("cube_detector ok")
 
