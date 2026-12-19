@@ -122,7 +122,7 @@ class CubeWallClearanceTest(unittest.TestCase):
             b,
         )
 
-    def test_maximum_penalty_cube_always_wins_across_tiers(self):
+    def test_close_lower_penalty_cube_beats_far_higher_penalty_cube(self):
         robot = (-1.40, -0.10)
         # Distant higher-penalty cube hugs an obstacle (clearance=0.05 m), while
         # lower-penalty cube is right next to the robot in open space (~0.05 m away).
@@ -139,13 +139,30 @@ class CubeWallClearanceTest(unittest.TestCase):
             self.assertEqual(
                 select_cube(
                     [lo, hi], robot, -1, obstacles=obstacles, arena=ARENA,
-                    prefer_id=lo["id"],
+                    prefer_id=hi["id"],
                 ),
-                hi,
-                f"{hi_color} should beat adjacent {lo_color}",
+                lo,
+                f"adjacent {lo_color} should beat distant {hi_color}",
             )
 
-    def test_arena_collection_order_selects_max_penalty_first(self):
+    def test_distance_tradeoff_close_non_red_vs_far_red(self):
+        robot = (0.0, -0.40)
+        yellow_near = {"id": "y_near", "color": "yellow", "x": 0.0, "y": -0.52}
+        red_far = {"id": "r_far", "color": "red", "x": -1.35, "y": -1.45}
+        # Robot is right next to a non-red cube: pick it instead of driving far
+        # across the arena for a red cube.
+        self.assertEqual(
+            select_cube([red_far, yellow_near], robot, -1, arena=ARENA),
+            yellow_near,
+        )
+        # At comparable distances red's higher points still win.
+        red_near = {"id": "r_near", "color": "red", "x": 0.30, "y": -0.45}
+        self.assertEqual(
+            select_cube([yellow_near, red_near], robot, -1, arena=ARENA),
+            red_near,
+        )
+
+    def test_arena_collection_order_balances_points_and_distance(self):
         cfg_path = os.path.join(os.path.dirname(__file__), "..", "config", "arena.yaml")
         with open(cfg_path) as f:
             cfg = yaml.safe_load(f)
@@ -159,6 +176,7 @@ class CubeWallClearanceTest(unittest.TestCase):
             if c["y"] < 0
         ]
         robot_xy = (cfg["robot_spawn"]["x"], cfg["robot_spawn"]["y"])
+        collected_ids = []
         collected_points = []
         while remaining:
             pick = select_cube(
@@ -171,12 +189,18 @@ class CubeWallClearanceTest(unittest.TestCase):
                 min_wall_clearance=cfg["cube_wall_clearance"],
                 risk_dist=cfg["inflation_penalty_dist"],
                 points=cfg["cube_points"],
+                points_weight=cfg["cube_points_weight"],
+                distance_weight=cfg["cube_distance_weight"],
             )
             self.assertIsNotNone(pick)
+            collected_ids.append(pick["id"])
             collected_points.append(POINTS[pick["color"]])
             remaining.remove(pick)
             robot_xy = (pick["x"], -cfg["wall_standoff"])
-        self.assertEqual(collected_points, [5, 5, 3, 3, 2, 2, 1, 1])
+        # First target is the reachable red cube; after transfer the nearby blue
+        # cube beats the more distant remaining red one.
+        self.assertEqual(collected_ids[:3], ["cube_r2", "cube_b1", "cube_r1"])
+        self.assertEqual(collected_points, [5, 3, 5, 3, 2, 1, 2, 1])
 
     def test_intra_tier_cost_optimization_and_failure_backoff(self):
         robot = (0.0, -0.8)
@@ -244,19 +268,24 @@ class CubeWallClearanceTest(unittest.TestCase):
             r_isolated,
         )
 
-    def test_nav_failures_switch_within_tier_without_excluding_red(self):
+    def test_nav_failure_backoff_and_distance_tradeoff(self):
         robot = (0.0, -0.8)
         r1 = {"id": "r1", "color": "red", "x": 0.3, "y": -0.8}
         r2 = {"id": "r2", "color": "red", "x": -0.9, "y": -0.8}
-        blue = {"id": "b1", "color": "blue", "x": 0.05, "y": -0.8}
+        blue = {"id": "b1", "color": "blue", "x": -0.20, "y": -0.50}
         # Single nav stall switches immediately to another unfailed red cube.
         self.assertEqual(
             select_cube([r1, r2, blue], robot, -1, arena=ARENA, nav_failures={"r1": 1}, prefer_id="r1"),
             r2,
         )
-        # Even after repeated nav stalls, red is never permanently abandoned for blue.
+        # Repeated nav stalls let the nearby blue cube win, while red remains
+        # selectable when it is the only candidate.
         self.assertEqual(
             select_cube([r1, blue], robot, -1, arena=ARENA, nav_failures={"r1": 5}, max_failures=3),
+            blue,
+        )
+        self.assertEqual(
+            select_cube([r1], robot, -1, arena=ARENA, nav_failures={"r1": 5}, max_failures=3),
             r1,
         )
 

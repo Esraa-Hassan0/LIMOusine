@@ -4,17 +4,31 @@
 Pure-Python core (select_cube) so it can be unit-tested without ROS.
 Cubes are dicts: {"id", "color", "x", "y"} in the map frame.
 
-Score = PENALTY_WEIGHT * points + tier_utility(distance, obstacle risk, failures).
-Higher-penalty cubes (red=5, blue=3, green=2, yellow=1) always take priority
-across tiers, while distance, obstacle clearance, and grasp-failure backoff
-optimize cube choice within each penalty tier.
+Score = points_weight * points - distance_weight * distance
+        - obstacle-risk / crowding / failure penalties.
+
+Higher-value cubes (red=5, blue=3, green=2, yellow=1) are preferred at
+comparable distances, but robot-to-cube distance is a first-class cost term:
+a cube that is already very close (even non-red) can outrank a distant red
+cube. `path_cost` (planned route length) is used when available, otherwise
+straight-line distance from the robot.
 Only cubes on our own side are candidates (cubes already on the other side
 cost nothing and must not be touched).
 """
 import math
 
 POINTS = {"red": 5, "blue": 3, "green": 2, "yellow": 1}
-PENALTY_WEIGHT = 100.0
+# One cube point is worth about 0.33 m of travel with the defaults below;
+# tune via arena.yaml cube_points_weight / cube_distance_weight if needed.
+POINTS_WEIGHT = 10.0
+DISTANCE_WEIGHT = 30.0
+# Legacy name kept for callers importing it; equals the points weight now.
+PENALTY_WEIGHT = POINTS_WEIGHT
+
+RISK_PENALTY = 15.0
+CROWD_PENALTY = 18.0
+GRASP_FAIL_PENALTY = 40.0
+NAV_FAIL_PENALTY = 20.0
 
 
 def on_own_side(cube, own_side, wall_y=0.0):
@@ -50,40 +64,40 @@ def dist_to_nearest_cube(cube, other_cubes):
     return min(dists) if dists else float("inf")
 
 
-def cube_score(cube, robot_xy, obstacles, failures, risk_dist=0.35, fail_penalty=0.7,
-               points=None, path_cost=None, nav_failures=None, nav_fail_penalty=0.60,
-               other_cubes=()):
-    """Score a candidate cube, prioritizing maximum penalty points first and optimizing intra-tier cost."""
+def cube_score(cube, robot_xy, obstacles, failures, risk_dist=0.35,
+               fail_penalty=GRASP_FAIL_PENALTY, points=None, path_cost=None,
+               nav_failures=None, nav_fail_penalty=NAV_FAIL_PENALTY,
+               other_cubes=(), points_weight=POINTS_WEIGHT,
+               distance_weight=DISTANCE_WEIGHT):
+    """Score a candidate cube: value minus travel cost and risk/retry penalties."""
     pts = (points or POINTS)[cube["color"]]
     eff_d = (
         math.hypot(cube["x"] - robot_xy[0], cube["y"] - robot_xy[1])
         if path_cost is None
         else max(0.0, float(path_cost))
     )
-    # Bounded intra-tier utility in (0, 20]: ensures higher-penalty cubes always
-    # outscore lower-penalty cubes while optimizing travel cost, obstacle risk, crowding, and retries.
-    tier_utility = 12.0 + 6.0 / (1.0 + 0.8 * eff_d)
-    # Cubes hugging an obstacle risk an obstacle collision (3 pts penalty).
+    score = points_weight * pts - distance_weight * eff_d
+    # Cubes hugging an obstacle risk an obstacle collision.
     clearance = dist_to_nearest_obstacle(cube, obstacles)
     if risk_dist > 0.0 and clearance < risk_dist:
-        tier_utility -= 1.5 * (1.0 - max(clearance, 0.0) / risk_dist)
+        score -= RISK_PENALTY * (1.0 - max(clearance, 0.0) / risk_dist)
     # Cubes tightly crowded by other floor cubes are harder to pick without grazing neighbors.
     c_clr = dist_to_nearest_cube(cube, other_cubes)
     if c_clr < 0.30:
-        tier_utility -= 1.8 * (1.0 - max(c_clr, 0.0) / 0.30)
-    tier_utility = max(0.5, tier_utility)
-    # Back off cubes we repeatedly failed to grasp or navigate to so unfailed same-tier cubes win first.
+        score -= CROWD_PENALTY * (1.0 - max(c_clr, 0.0) / 0.30)
+    # Back off cubes we repeatedly failed to grasp or navigate to.
     g_fails = (failures or {}).get(cube["id"], 0)
     n_fails = (nav_failures or {}).get(cube["id"], 0)
-    tier_utility *= (fail_penalty ** g_fails) * (nav_fail_penalty ** n_fails)
-    return PENALTY_WEIGHT * pts + tier_utility
+    score -= fail_penalty * g_fails + nav_fail_penalty * n_fails
+    return score
 
 
 def select_cube(cubes, robot_xy, own_side, obstacles=(), failures=None,
                 wall_y=0.0, max_failures=3, arena=None, cube_size=0.03,
-                min_wall_clearance=0.01, prefer_id=None, prefer_bonus=0.25,
-                risk_dist=0.35, fail_penalty=0.7, points=None,
-                path_costs=None, nav_failures=None, nav_fail_penalty=0.60):
+                min_wall_clearance=0.01, prefer_id=None, prefer_bonus=2.5,
+                risk_dist=0.35, fail_penalty=GRASP_FAIL_PENALTY, points=None,
+                path_costs=None, nav_failures=None, nav_fail_penalty=NAV_FAIL_PENALTY,
+                points_weight=POINTS_WEIGHT, distance_weight=DISTANCE_WEIGHT):
     """Return the best cube dict, or None if nothing worth collecting."""
     failures = failures or {}
     nav_failures = nav_failures or {}
@@ -107,6 +121,8 @@ def select_cube(cubes, robot_xy, own_side, obstacles=(), failures=None,
             nav_failures=nav_failures,
             nav_fail_penalty=nav_fail_penalty,
             other_cubes=own_cubes,
+            points_weight=points_weight,
+            distance_weight=distance_weight,
         )
         if (
             prefer_id is not None
@@ -210,20 +226,16 @@ if __name__ == "__main__":
     best = select_cube(cubes, (0.0, -0.8), own_side=-1)
     assert best["id"] == "r", best
     assert select_cube([cubes[2]], (0, -0.8), own_side=-1) is None
-    # Higher-penalty cubes always beat adjacent lower-penalty cubes.
+    # A very close lower-value cube can outrank a far red cube.
     assert select_cube(
-        [{"id": "b", "color": "blue", "x": 0.0, "y": -0.78},
-         {"id": "r_far", "color": "red", "x": -1.3, "y": -1.4}],
+        [{"id": "y_near", "color": "yellow", "x": 0.0, "y": -0.70},
+         {"id": "r_far", "color": "red", "x": 1.4, "y": -1.45}],
         (0.0, -0.8), own_side=-1,
-    )["id"] == "r_far"
+    )["id"] == "y_near"
+    # At comparable distances the higher-value cube still wins.
     assert select_cube(
-        [{"id": "g", "color": "green", "x": 0.0, "y": -0.78},
-         {"id": "b_far", "color": "blue", "x": -1.3, "y": -1.4}],
+        [{"id": "y_near", "color": "yellow", "x": 0.0, "y": -0.70},
+         {"id": "r_near", "color": "red", "x": 0.10, "y": -0.70}],
         (0.0, -0.8), own_side=-1,
-    )["id"] == "b_far"
-    assert select_cube(
-        [{"id": "y", "color": "yellow", "x": 0.0, "y": -0.78},
-         {"id": "g_far", "color": "green", "x": -1.3, "y": -1.4}],
-        (0.0, -0.8), own_side=-1,
-    )["id"] == "g_far"
+    )["id"] == "r_near"
     print("selector ok ->", best["id"])

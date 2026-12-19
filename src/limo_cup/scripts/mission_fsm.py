@@ -28,7 +28,9 @@ from tf.transformations import euler_from_quaternion, quaternion_from_euler
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import robot_cfg  # noqa: E402
 from cube_selector import (
+    DISTANCE_WEIGHT,
     POINTS,
+    POINTS_WEIGHT,
     cube_approach_candidates,
     cube_clear_of_walls,
     select_cube,
@@ -277,14 +279,13 @@ class Mission:
                 )
                 and self.failures.get(c["id"], 0) < max_failures
             ]
-            if elig:
-                top_pts = max(self._cube_points(c) for c in elig)
-                top_cubes = [c for c in elig if self._cube_points(c) == top_pts]
-                if len(top_cubes) >= 2:
-                    path_costs = {
-                        c["id"]: self._best_approach_path_cost(c, robot_xy)
-                        for c in top_cubes
-                    }
+            if len(elig) >= 2:
+                # Every tier can now win on proximity, so evaluate planned travel
+                # cost for all eligible cubes (not only the highest-point tier).
+                path_costs = {
+                    c["id"]: self._best_approach_path_cost(c, robot_xy)
+                    for c in elig
+                }
         return select_cube(
             ready,
             robot_xy,
@@ -301,6 +302,8 @@ class Mission:
             points=self.cfg.get("cube_points"),
             path_costs=path_costs,
             nav_failures=self.nav_fail_count,
+            points_weight=self.cfg.get("cube_points_weight", POINTS_WEIGHT),
+            distance_weight=self.cfg.get("cube_distance_weight", DISTANCE_WEIGHT),
         )
 
     def _has_selectable_cube(self):
@@ -321,18 +324,19 @@ class Mission:
         pts_map = self.cfg.get("cube_points") or POINTS
         return pts_map.get(cube["color"], 0)
 
-    def _has_higher_penalty_cube(self, current_cube):
+    def _has_better_cube(self, current_cube):
+        """Whether another cube now outscores the current target under the cost function."""
         if current_cube is None:
             return False
         xy = self._safe_xy()
         if xy is None:
             return False
         best = self._select_candidate(xy, log_cooldown=False)
-        return (
-            best is not None
-            and best["id"] != current_cube["id"]
-            and self._cube_points(best) > self._cube_points(current_cube)
-        )
+        return best is not None and best["id"] != current_cube["id"]
+
+    def _has_higher_penalty_cube(self, current_cube):
+        """Deprecated alias for _has_better_cube."""
+        return self._has_better_cube(current_cube)
 
     def _pose_quick(self):
         try:
@@ -2110,7 +2114,7 @@ class Mission:
                     gy,
                     yaw,
                     watch_cube=cube["id"],
-                    stop_when=lambda cur=cube: self._has_higher_penalty_cube(cur),
+                    stop_when=lambda cur=cube: self._has_better_cube(cur),
                     reach_dist=0.13,
                     reach_yaw_tol=0.45,
                     ready_when=lambda cid=cube["id"], ty=wall_face_yaw: self._cube_in_pick_range(
@@ -2119,7 +2123,7 @@ class Mission:
                 )
                 if self.interrupted:
                     rospy.loginfo(
-                        "preempting %s (%s) for newly available higher-penalty cube",
+                        "preempting %s (%s) for a better-scoring cube",
                         cube["id"],
                         cube["color"],
                     )
